@@ -1,0 +1,786 @@
+/* ========== 全域設定 ========== */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --bg-dark: #1a1a2e;
+  --bg-panel: #16213e;
+  --primary: #e94560;
+  --primary-hover: #ff6b81;
+  --text: #eee;
+  --text-dim: #aaa;
+  --zone-red: rgba(220, 50, 50, 0.25);
+  --zone-yellow: rgba(220, 200, 50, 0.25);
+  --zone-green: rgba(50, 180, 50, 0.25);
+  --zone-black: rgba(80, 80, 80, 0.4);
+  --zone-red-border: #e53935;
+  --zone-yellow-border: #fdd835;
+  --zone-green-border: #43a047;
+  --zone-black-border: #666;
+  --road-bg: #2a2a3e;
+  --font: 'Noto Sans TC', sans-serif;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font);
+  background: var(--bg-dark);
+  color: var(--text);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ========== 畫面切換 ========== */
+.screen {
+  display: none;
+  position: fixed;
+  inset: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.screen.active {
+  display: flex;
+}
+
+/* ========== 主選單 ========== */
+.menu-container {
+  text-align: center;
+}
+
+.game-title {
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  font-weight: 900;
+  color: var(--primary);
+  text-shadow: 0 0 30px rgba(233, 69, 96, 0.4);
+  margin-bottom: 2.5rem;
+  letter-spacing: 0.05em;
+}
+
+.menu-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  align-items: center;
+}
+
+.menu-btn {
+  font-family: var(--font);
+  font-size: 1.15rem;
+  font-weight: 700;
+  padding: 0.8rem 2.5rem;
+  min-width: 220px;
+  border: 2px solid var(--text-dim);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.menu-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  transform: scale(1.03);
+}
+.menu-btn:active {
+  transform: scale(0.97);
+}
+.menu-btn-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.menu-btn-primary:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  color: #fff;
+}
+
+/* ========== 面板（說明/設定/匯出/結算） ========== */
+.panel {
+  background: var(--bg-panel);
+  border-radius: 16px;
+  padding: 2rem 2.5rem;
+  max-width: 600px;
+  width: 90vw;
+  max-height: 85vh;
+  overflow-y: auto;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+}
+.panel h2 {
+  font-size: 1.6rem;
+  font-weight: 900;
+  color: var(--primary);
+  margin-bottom: 1.2rem;
+  text-align: center;
+}
+.panel-settings {
+  max-width: 520px;
+}
+.panel-result {
+  max-width: 700px;
+  max-height: 90vh;
+}
+
+.btn-back {
+  font-family: var(--font);
+  display: block;
+  margin: 1.5rem auto 0;
+  padding: 0.6rem 2rem;
+  font-size: 1rem;
+  font-weight: 700;
+  border: 2px solid var(--text-dim);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.btn-back:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+/* ========== 遊戲準備說明 ========== */
+.instructions-text {
+  font-size: 1.05rem;
+  line-height: 1.8;
+  margin-bottom: 1rem;
+}
+.instructions-columns {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 1rem;
+}
+.col-tag {
+  background: var(--primary);
+  color: #fff;
+  padding: 0.4rem 1rem;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+/* ========== 遊戲設定 ========== */
+.settings-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.setting-row label {
+  font-size: 0.95rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.setting-control {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.setting-value {
+  font-size: 1.2rem;
+  font-weight: 900;
+  min-width: 3rem;
+  text-align: center;
+  color: var(--primary);
+}
+
+.adj-btn {
+  font-family: var(--font);
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--text-dim);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 1.2rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+.adj-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.adj-btn:active {
+  transform: scale(0.9);
+}
+
+.severity-btns {
+  gap: 0.4rem;
+}
+.sev-btn {
+  font-family: var(--font);
+  padding: 0.4rem 1.2rem;
+  border: 2px solid var(--text-dim);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.sev-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.sev-btn:hover:not(.active) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+/* ========== 遊戲畫面 ========== */
+#screen-game {
+  flex-direction: column;
+}
+
+#game-header {
+  height: 44px;
+  background: #111;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2rem;
+  font-size: 1rem;
+  font-weight: 700;
+  border-bottom: 2px solid var(--primary);
+  flex-shrink: 0;
+  width: 100%;
+  padding: 0 1rem;
+}
+#game-timer {
+  color: var(--primary);
+  font-size: 1.3rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+}
+
+#game-area {
+  flex: 1;
+  display: flex;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* 治療區 */
+#treatment-area {
+  flex: 3;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+}
+
+.zone {
+  border-radius: 8px;
+  border: 2px solid;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.zone-red {
+  background: var(--zone-red);
+  border-color: var(--zone-red-border);
+}
+.zone-yellow {
+  background: var(--zone-yellow);
+  border-color: var(--zone-yellow-border);
+}
+.zone-green {
+  background: var(--zone-green);
+  border-color: var(--zone-green-border);
+}
+.zone-black {
+  background: var(--zone-black);
+  border-color: var(--zone-black-border);
+}
+
+.zone-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.zone-patients {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  padding: 4px;
+  gap: 4px;
+  overflow: hidden;
+}
+
+/* 病人 */
+.patient {
+  cursor: pointer;
+  position: relative;
+  transition: transform 0.15s;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.patient:hover {
+  transform: scale(1.1);
+  z-index: 10;
+}
+.patient:active {
+  transform: scale(0.95);
+}
+
+.patient-svg {
+  width: 40px;
+  height: auto;
+  display: block;
+}
+.patient-svg-lying {
+  width: 52px;
+}
+
+/* 病人尺寸等級 */
+.zone-patients.size-sm .patient-svg {
+  width: 32px;
+}
+.zone-patients.size-sm .patient-svg-lying {
+  width: 42px;
+}
+.zone-patients.size-xs .patient-svg {
+  width: 24px;
+}
+.zone-patients.size-xs .patient-svg-lying {
+  width: 32px;
+}
+.zone-patients.size-xxs .patient-svg {
+  width: 18px;
+}
+.zone-patients.size-xxs .patient-svg-lying {
+  width: 24px;
+}
+
+/* 治療中 overlay */
+.treatment-overlay {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0,0.85);
+  color: #fff;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  white-space: nowrap;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.3;
+  pointer-events: none;
+  z-index: 20;
+}
+.treatment-timer {
+  font-size: 0.85rem;
+  color: #fdd835;
+}
+.treatment-overlay.bounce {
+  animation: treatBounce 0.35s ease;
+}
+@keyframes treatBounce {
+  0% { transform: translateX(-50%) scale(1); }
+  40% { transform: translateX(-50%) scale(1.5); }
+  100% { transform: translateX(-50%) scale(1); }
+}
+
+/* 派車動畫 */
+.patient.dispatching {
+  animation: fadeOut 0.3s forwards;
+}
+@keyframes fadeOut {
+  to { opacity: 0; transform: scale(0.3); }
+}
+
+/* 道路/救護車停放區 */
+#road-area {
+  flex: 1;
+  background: var(--road-bg);
+  display: flex;
+  flex-direction: column;
+  border-left: 3px dashed #555;
+}
+.road-label {
+  text-align: center;
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 6px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  border-bottom: 1px solid #444;
+}
+
+#ambulance-parking {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  overflow-y: auto;
+  align-items: center;
+}
+
+/* 救護車 */
+.ambulance {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  animation: slideIn 0.4s ease;
+}
+.ambulance-svg {
+  width: 68px;
+  height: auto;
+  display: block;
+}
+.ambulance-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text);
+  background: rgba(0,0,0,0.4);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.ambulance.dispatching {
+  animation: fadeOut 0.3s forwards;
+}
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(40px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* ========== 派車選單 ========== */
+#dispatch-menu {
+  position: fixed;
+  z-index: 500;
+  background: var(--bg-panel);
+  border: 2px solid var(--primary);
+  border-radius: 12px;
+  padding: 0.6rem;
+  min-width: 140px;
+  max-height: 260px;
+  overflow-y: auto;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.6);
+}
+.dispatch-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-align: center;
+  margin-bottom: 0.4rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid #444;
+}
+#dispatch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dispatch-option {
+  font-family: var(--font);
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid #555;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.15s;
+  text-align: center;
+}
+.dispatch-option:hover {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.dispatch-cancel-btn {
+  font-family: var(--font);
+  width: 100%;
+  margin-top: 0.4rem;
+  padding: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid #666;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.dispatch-cancel-btn:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+/* ========== Toast 提示 ========== */
+#toast {
+  position: fixed;
+  z-index: 600;
+  background: rgba(0,0,0,0.9);
+  color: #fff;
+  padding: 0.5rem 1.2rem;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  pointer-events: none;
+  animation: toastFade 1.5s forwards;
+}
+@keyframes toastFade {
+  0% { opacity: 1; transform: translateY(0); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-20px); }
+}
+
+/* ========== 倒數動畫 ========== */
+#countdown-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0,0,0,0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#countdown-number {
+  font-size: 8rem;
+  font-weight: 900;
+  color: var(--primary);
+  animation: countPulse 1s ease infinite;
+}
+@keyframes countPulse {
+  0% { transform: scale(0.6); opacity: 0.3; }
+  50% { transform: scale(1.1); opacity: 1; }
+  100% { transform: scale(0.6); opacity: 0.3; }
+}
+
+/* ========== 教學提示 ========== */
+#tutorial-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(0,0,0,0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tutorial-content {
+  background: var(--bg-panel);
+  border: 2px solid var(--primary);
+  border-radius: 16px;
+  padding: 1.8rem 2.2rem;
+  max-width: 420px;
+  width: 90vw;
+}
+.tutorial-content h3 {
+  font-size: 1.3rem;
+  color: var(--primary);
+  margin-bottom: 1rem;
+  text-align: center;
+}
+.tutorial-content ul {
+  list-style: none;
+  margin-bottom: 1.2rem;
+}
+.tutorial-content li {
+  font-size: 0.95rem;
+  padding: 0.3rem 0;
+  padding-left: 1.2rem;
+  position: relative;
+}
+.tutorial-content li::before {
+  content: '▸';
+  position: absolute;
+  left: 0;
+  color: var(--primary);
+}
+#tutorial-close {
+  font-family: var(--font);
+  display: block;
+  margin: 0 auto;
+  padding: 0.6rem 2rem;
+  font-size: 1rem;
+  font-weight: 700;
+  background: var(--primary);
+  border: none;
+  border-radius: 10px;
+  color: #fff;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+#tutorial-close:hover {
+  background: var(--primary-hover);
+}
+
+/* ========== 全部病人已進場訊息 ========== */
+#all-patients-msg {
+  position: fixed;
+  inset: 0;
+  z-index: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.center-msg {
+  font-size: 1.8rem;
+  font-weight: 900;
+  color: #fdd835;
+  background: rgba(0,0,0,0.8);
+  padding: 1rem 2.5rem;
+  border-radius: 14px;
+  border: 2px solid #fdd835;
+  animation: msgPop 2.5s forwards;
+}
+@keyframes msgPop {
+  0% { opacity: 0; transform: scale(0.5); }
+  15% { opacity: 1; transform: scale(1.05); }
+  25% { transform: scale(1); }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ========== 結算畫面 ========== */
+.result-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.8rem 0;
+  font-size: 0.9rem;
+}
+.result-table th, .result-table td {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid #444;
+  text-align: left;
+}
+.result-table th {
+  background: rgba(233, 69, 96, 0.2);
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.result-score {
+  text-align: center;
+  margin: 1rem 0;
+}
+.result-score .score-number {
+  font-size: 3rem;
+  font-weight: 900;
+  color: var(--primary);
+}
+.result-score .score-grade {
+  font-size: 2rem;
+  font-weight: 900;
+  margin-left: 0.5rem;
+}
+.grade-A { color: #43a047; }
+.grade-B { color: #66bb6a; }
+.grade-C { color: #fdd835; }
+.grade-D { color: #e53935; }
+
+.result-comment {
+  background: rgba(255,255,255,0.05);
+  border-left: 3px solid var(--primary);
+  padding: 0.8rem 1rem;
+  margin: 0.8rem 0;
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.result-buttons {
+  display: flex;
+  gap: 0.8rem;
+  justify-content: center;
+  margin-top: 1.2rem;
+}
+
+/* ========== 資料匯出 ========== */
+.export-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.export-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.6rem 0.8rem;
+  background: rgba(255,255,255,0.05);
+  border-radius: 8px;
+}
+.export-item-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.export-download-btn {
+  font-family: var(--font);
+  padding: 0.3rem 1rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.export-download-btn:hover {
+  background: var(--primary);
+  color: #fff;
+}
+
+.empty-msg {
+  text-align: center;
+  color: var(--text-dim);
+  padding: 2rem;
+}
+
+/* ========== 退出畫面 ========== */
+.screen-exit {
+  background: #000;
+}
+.exit-content {
+  text-align: center;
+}
+.exit-content h2 {
+  font-size: 2rem;
+  color: var(--text-dim);
+  margin-bottom: 0.5rem;
+}
+.exit-content p {
+  color: #555;
+  margin-bottom: 1.5rem;
+}
+
+/* ========== 隱藏 ========== */
+.hidden {
+  display: none !important;
+}
