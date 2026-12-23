@@ -11,7 +11,19 @@ export const CARE = { yellow: 3, green: 5 };  // 照顧比：紅 1:1、黃 1:3�
 export const DECAY = {
   red: { cared: 120, alone: 34 },     // 紅色即使有人照顧仍需儘速後送
   yellow: { cared: 0, alone: 42 },    // 0 ＝ 有人照顧就不惡化
-  green: { cared: 0, alone: 60 },     // 無人看顧過久會自行離開
+  green: { cared: 0, alone: 60 },     // 無人看顧過久會自行離開，或加重為黃色
+};
+
+// 病情突變：圈圈突然少一截，之後即使有人照顧也不會回穩，會繼續往下掉。
+// cared、alone 是平均幾秒發生一次，數字越小越常發生；fall 是突變後有人照顧時從滿格到歸零的秒數
+export const TURN = {
+  grace: 8,            // 剛放到地墊上的幾秒內不會突變
+  drop: 0.3,           // 一次少掉的圈圈
+  floor: 0.2,          // 突變最多掉到這裡，留時間給玩家反應
+  red: { cared: 180, alone: 35, fall: 110 },
+  yellow: { cared: 260, alone: 35, fall: 110 },
+  green: { cared: 2000, alone: 100, fall: 120 },
+  greenUp: 0.25,       // 無人照顧的綠色歸零時，加重為黃色的比例；其餘自行離開
 };
 
 export const LEVELS = {

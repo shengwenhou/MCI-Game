@@ -157,7 +157,7 @@ export class World {
   _troops() {
     const { A } = this;
     this.troops = {};
-    const cap = { emt: 20, emt2: 20, fire: 16, police: 6, officer: 2, triage: 3 };
+    const cap = { emt: 20, emt2: 20, fire: 22, police: 6, officer: 2, triage: 3 };
     for (const k of ROLES) {
       const t = this.troops[k] = new Troop(A[`role_${k}`].mesh.body, A.mat[k], cap[k] || 14);
       this.scene.add(t.mesh);
@@ -341,6 +341,21 @@ export class World {
     );
   }
 
+  // 惡化後要換到的地墊上，走過去最近的空位
+  _nearSlot(p, used) {
+    const e = this.pats.get(p.id);
+    if (!e || e.mode !== 'mat') return undefined;
+    const m = this.L.mats[p.sev];
+    let best;
+    let bd = 1e9;
+    for (let s = 0; s < m.cols * m.rows; s++) {
+      if (used.has(s)) continue;
+      const d = this.route(e.pos, this.slotPos(p.sev, s)).dist;
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best;
+  }
+
   // 走道路線：地墊內沿欄間直行，地墊之間走橫向與中央走道
   // far：從地墊遠側（靠檢傷站）進出，抬擔架時用，頭朝遠側放下即可，不必在墊上迴轉
   route(a, b, far = false) {
@@ -372,15 +387,18 @@ export class World {
     out.push(V(v.x, 0, v.z), ...v.pts, b.clone());
     out.enter = mb ? Math.abs(v.z - b.z) + Math.abs(v.x - b.x) : 0;
     out.leave = ma ? Math.abs(u.z - a.z) + Math.abs(u.x - a.x) : 0;
+    out.dirIn = mb ? Math.sign(b.z - v.z) : 0;        // 進、出地墊時往 z 的哪一側走
+    out.dirOut = ma ? Math.sign(u.z - a.z) : 0;
+    out.dist = best.d;
     return out;
   }
 
   // 抬擔架與傷患的軌道：地墊內走欄間正中，墊外才靠右
-  _rail(from, to, far, tail = []) {
-    const r = this.route(from, to, far);
-    const o = new Rail([from, ...r, ...tail]);
+  _rail(from, to, far, tail = [], pre = []) {
+    const r = this.route(pre[0] || from, to, far);
+    const o = new Rail([from, ...pre, ...r, ...tail]);
     o.z0 = r.leave; o.z1 = tail.length ? 0 : r.enter;
-    o.enter = r.enter;
+    o.enter = r.enter; o.leave = r.leave; o.dirIn = r.dirIn; o.dirOut = r.dirOut;
     return o;
   }
 
@@ -452,9 +470,8 @@ export class World {
       [[-12.2, -14.8, 'p1', 'phone'], [10.4, -17.2, 'p4', 'folded']].forEach(([x, z, r, c]) => add(r, x, z, x < 0 ? 0.9 : -0.7, c, c === 'phone' ? ['phone'] : []));
     }
     this.extras = list;
-    // 待命的搬運小組：負責把惡化的傷患移到另一張地墊
-    const [hx, hz] = L.team;
-    this.team = { home: V(hx, 0, hz), pos: V(hx, 0, hz), yaw: Math.PI / 2, job: null, rail: null, d: 0, a: new Agent('fire', 401), b: new Agent('fire', 402) };
+    // 兩組搬運小組在地墊左右兩側待命，把惡化的傷患移到隔壁地墊
+    this.teams = L.teams.map(([x, z, gx, gz], i) => ({ home: V(x, 0, z), gate: gz ? V(gx, 0, gz) : null, pos: V(x, 0, z), out: Math.sign(x), yaw: 0, flip: false, job: null, rail: null, d: 0, phase: 0, hold: 0, a: new Agent('fire', 401 + i * 2), b: new Agent('fire', 402 + i * 2) }));
   }
 
   // ---------------------------------------------------------- 每局
@@ -471,15 +488,14 @@ export class World {
     this.fleetMax = level.fleet;
     this._fitted = false;
     this.fleet.reset(sim);
-    this.team.job = null;
-    this.team.rail = null;
-    this.team.pos.copy(this.team.home);
+    for (const t of this.teams) { t.job = null; t.rail = null; t.phase = 0; t.hold = 0; t.pos.copy(t.home); }
+    sim.findSlot = (p, used) => this._nearSlot(p, used);
     this.covers = [];
     this.cop.job = null;
     this.cop.place(this.cop.home.x, this.cop.home.z, 0.9);
     sim.on('cover', ({ p }) => { const e = this.pats.get(p.id); if (e) { e.sheet = 0; this.covers.push(e); } });
     sim.on('arrive', ({ p }) => this._arrive(p))
-      .on('worsen', ({ p }) => { const e = this.pats.get(p.id); if (e) { this._dress(e); if (e.mode === 'mat') this.moves.push(e); } })
+      .on('worsen', ({ p }) => { const e = this.pats.get(p.id); if (e) { this._dress(e); if (e.mode === 'mat' && !this.moves.includes(e) && !this.teams.some((t) => t.job === e)) this.moves.push(e); } })
       .on('dispatch', ({ p, car }) => {
         this.officer.motion.play('signal', { fade: 0.2, at: 0 });
         this.officer.rest = 'signal';
@@ -661,38 +677,74 @@ export class World {
       r.yaw = o.yaw;
       return r.d < r.rail.len - 0.1;
     });
-    const t = this.team;
-    if (!t.job && this.moves.length) {
-      const e = this.moves.shift();
-      if (e.mode === 'mat' && e.p.state === 'mat') { t.job = e; t.phase = 0; t.rail = this._rail(t.pos, e.pos, true); t.d = 0; }
+    // 由走過去最近的一組接手
+    while (this.moves.length) {
+      const e = this.moves[0];
+      if (e.mode !== 'mat' || e.p.state !== 'mat') { this.moves.shift(); continue; }
+      const far = (t) => { const g = this._gate(t); return this.route(g || t.pos, e.pos).dist + (g ? g.distanceTo(t.pos) : 0); };
+      const [t] = this.teams.filter((x) => !x.job).sort((x, y) => far(x) - far(y));
+      if (!t) break;
+      this.moves.shift();
+      t.job = e;
+      this._go(t, 0, e.pos);
+      t.flip = t.rail.dirIn < 0;
     }
+    for (const t of this.teams) this._team(t, dt);
+  }
+
+  // 左側待命處旁邊停著事故車，要先繞到前方走道
+  _gate(t) { return t.gate && t.pos.distanceTo(t.home) < t.gate.distanceTo(t.home) ? t.gate : null; }
+
+  // 小組出發：0 走向傷患、1 抬著傷患、2 回待命處
+  _go(t, phase, to) {
+    const g = phase === 0 && this._gate(t);
+    t.phase = phase;
+    t.rail = phase === 2 && t.gate ? this._rail(t.pos, t.gate, false, [to]) : this._rail(t.pos, to, false, [], g ? [g] : []);
+    t.d = 0;
+    t.hold = phase ? t.hold : 0;
+    if (t.rail.dirOut && (t.rail.dirOut < 0) !== t.flip && phase) this._turnAbout(t);     // 面向要走出去的那一側
+  }
+
+  _team(t, dt) {
+    const e = t.job;
     let v = 0;
     let yaw = t.yaw;
     let lift = 1;
     let back = false;
-    const e = t.job;
+    if (t.rail && e && (e.mode !== 'mat' || e.p.state !== 'mat')) { e.moving = false; t.job = null; t.hold = 0; this._go(t, 2, t.home); }
     if (t.rail) {
-      if (e && t.phase < 2 && (e.mode !== 'mat' || e.p.state !== 'mat')) { e.moving = false; t.job = null; t.phase = 3; t.rail = this._rail(t.pos, t.home, true); t.d = 0; if (Math.cos(t.yaw) > 0.5) this._turnAbout(t); }
-      v = 2.9;
+      const r = t.rail;
       lift = 0;
-      t.d += v * dt;
-      if (t.hold > 0) { t.hold -= dt; t.d -= v * dt; v = 0; lift = 1 - Math.abs(t.hold / 0.5 - 1); lift = Math.max(0, Math.min(1, lift)); }
-      yaw = v ? t.rail.at(t.d, t.pos, KEEP) : t.yaw;
-      // 進墊時板子維持頭朝遠側：空板正走進去，載著傷患則倒退進去；離墊先側步回走道
-      const rest = t.rail.len - t.d;
-      const inside = t.phase < 2 ? t.rail.enter : 0;
-      if (inside && rest < inside) { yaw = t.flip ? Math.PI : 0; back = t.flip; } else if (t.phase > 0 && t.d < 1.0) yaw = t.yaw;
-      if (e && t.phase === 1) { e.moving = true; e.pos.copy(t.pos); e.yaw = t.yaw + (t.flip ? Math.PI : 0); e.y = 0.80 * this.body * (1 - lift) + 0.03; }
-      if (v && t.d >= t.rail.len) {
-        if (t.phase === 0) { t.phase = 1; t.hold = 1; t.d = 0; t.rail = this._rail(t.pos, this.slotPos(e.p.sev, e.p.slot), true); this._turnAbout(t); } else if (t.phase === 1) { e.moving = false; e.y = 0.1; t.job = null; t.phase = 3; t.hold = 1; t.d = 0; t.rail = this._rail(t.pos, t.home, true); } else { t.rail = null; t.phase = 0; }
+      if (t.hold > 0) { t.hold -= dt; lift = clamp01(1 - Math.abs(t.hold / 0.4 - 1)); } else { v = t.phase === 1 ? 2.9 : 3.4; t.d += v * dt; yaw = r.at(t.d, t.pos, KEEP); }
+      // 在地墊上板子維持頭朝遠側：走出去與走進來的方向相反時，改為倒退進去
+      const dir = t.d < r.leave ? r.dirOut : r.len - t.d < r.enter ? r.dirIn : 0;
+      if (dir) { yaw = t.flip ? Math.PI : 0; back = (dir > 0) === t.flip; }
+      if (t.job && t.phase === 1) { e.moving = true; e.pos.copy(t.pos); e.yaw = t.yaw + (t.flip ? Math.PI : 0); e.y = 0.80 * this.body * (1 - lift) + 0.03; }
+      if (v && t.d >= r.len) {
+        if (t.phase === 0) { t.hold = 0.8; this._go(t, 1, this.slotPos(e.p.sev, e.p.slot)); } else if (t.phase === 1) {
+          e.moving = false; e.y = 0.1; t.job = null; t.hold = 0.8;
+          if (e.pos.distanceTo(this.slotPos(e.p.sev, e.p.slot)) > 0.3) this.moves.push(e);      // 搬運途中又惡化
+          this._go(t, 2, t.home);
+        } else { t.rail = null; t.phase = 0; }
       }
     }
-    const o = { pos: t.pos, yaw: t.yaw, lift: t.rail ? lift : 1, helpers: [t.a, t.b], flip: t.flip };
-    if (t.rail) { this._carry(o, dt, back ? -v : v, yaw); t.yaw = o.yaw; } else {
-      t.yaw = angleLerp(t.yaw, Math.PI / 2, 1 - Math.exp(-dt * 3));
-      this.prop('board', t.pos.x, 0.03, t.pos.z, t.yaw + (t.flip ? Math.PI : 0), this.body);
-      [t.a, t.b].forEach((f, i) => { f.face = i ? 0.4 : -0.3; f.rest = i ? 'hips' : 'idle'; f.path = []; const g = V(t.home.x + (i ? 0.75 : -0.75), 0, t.home.z - 0.65); if (f.pos.distanceTo(g) > 0.2) f.path = [g]; f.walk(dt, 1.4); this.draw(f, f.role); });
+    if (t.rail) {
+      const o = { pos: t.pos, yaw: t.yaw, lift, helpers: [t.a, t.b], flip: t.flip };
+      this._carry(o, dt, back ? -v : v, yaw);
+      t.yaw = o.yaw;
+      return;
     }
+    // 待命：板子放在地上，兩人站在外側看著地墊
+    t.yaw = angleLerp(t.yaw, 0, 1 - Math.exp(-dt * 3));
+    this.prop('board', t.pos.x, 0.03, t.pos.z, t.yaw, this.body);
+    [t.a, t.b].forEach((f, i) => {
+      const g = V(t.home.x + t.out * 0.65, 0, t.home.z + (i ? 0.7 : -0.7));
+      f.face = -t.out * (Math.PI / 2 + (i ? 0.25 : -0.2));
+      f.rest = i ? 'hips' : 'idle';
+      f.path = f.pos.distanceTo(g) > 0.2 ? [g] : [];
+      f.walk(dt, 1.4);
+      this.draw(f, f.role);
+    });
   }
 
   // 員警走到遺體旁蹲下，由腳端往頭端攤開布單
@@ -834,6 +886,7 @@ export class World {
 
   _marker(e) {
     const { p } = e;
+    e.mark = null;
     if (e.mode !== 'mat' || this.menuMode || p.state !== 'mat' || e.moving) return;
     if (p.covered || (p.sev === 'green' && p.cared && p.health > 0.98) || this.mk.n >= 48) return;
     const icon = p.sev === 'black' ? 0 : !p.cared ? 1 : p.sev !== 'green' && this.sim.isReady(p) ? 2 : 3;
@@ -843,10 +896,12 @@ export class World {
     aData.setXYZW(i, p.health, icon, icon === 0 || icon === 3 ? 1 : 0, p.sev === 'black' ? 0 : 1);
     _c.set(p.health < 0.35 ? '#ff4a3c' : p.health < 0.65 ? '#ffc23d' : '#ffffff'); aRing.setXYZ(i, _c.r, _c.g, _c.b);
     aFace.setXYZ(i, face.r, face.g, face.b);
-    const pulse = icon === 1 ? 1 + Math.sin(this.time * 7) * 0.09 : 1;
+    const since = p.turnedAt === undefined ? 9 : this.sim.t - p.turnedAt;       // 病情突變的當下，圈圈放大閃兩下
+    const pulse = (icon === 1 ? 1 + Math.sin(this.time * 7) * 0.09 : 1) * (since < 1.6 ? 1 + 0.45 * Math.abs(Math.sin(since * 3.93)) * (1 - since / 1.6) : 1);
     const up = { lie: 0.40, pain: 0.48, dead: 0.36, recline: 0.98, sit: 1.08, sitHead: 1.06, standArm: 1.86 }[e.pose] || 1.1;
-    const px = (this.layoutName === 'tall' ? 33 : Math.max(28, Math.min(40, this.h * 0.040))) * pulse * (this.selected === p.id ? 1.25 : 1);
-    aAt.setXYZW(i, e.pos.x, up * this.body, e.pos.z - (['lie', 'dead', 'pain'].includes(e.pose) ? 0.95 : e.pose === 'recline' ? 0.34 : 0.1), px);
+    const px = (this.layoutName === 'tall' ? 33 : Math.max(28, Math.min(40, this.h * 0.040))) * (this.selected === p.id ? 1.25 : 1);
+    e.mark = { x: e.pos.x, y: up * this.body, z: e.pos.z - (['lie', 'dead', 'pain'].includes(e.pose) ? 0.95 : e.pose === 'recline' ? 0.34 : 0.1), px };
+    aAt.setXYZW(i, e.mark.x, e.mark.y, e.mark.z, px * pulse);
   }
 
   _ambient(dt) {
@@ -873,17 +928,22 @@ export class World {
     return { x: (v.x * 0.5 + 0.5) * this.w, y: (-v.y * 0.5 + 0.5) * this.h };
   }
 
-  // 以螢幕距離找最近的傷患，手指點選較容易命中
+  // 圈圈與身體都能點。差不多近時算圈圈的：它浮在最上層，玩家多半是看著它點，才不會選到後排的人
   pick(x, y) {
+    const reach = Math.max(28, this.w / 28);
     let best = null;
     let bd = 1e9;
     for (const [id, e] of this.pats) {
       if (e.p.state !== 'mat' || e.mode !== 'mat') continue;
       const s = this.screenPos(e);
       const d = Math.hypot(s.x - x, s.y - y);
-      if (d < bd) { bd = d; best = id; }
+      if (d < reach && d < bd) { bd = d; best = id; }
+      if (!e.mark) continue;
+      const v = V(e.mark.x, e.mark.y, e.mark.z).project(this.camera);
+      const r = Math.hypot((v.x * 0.5 + 0.5) * this.w - x, (-v.y * 0.5 + 0.5) * this.h - e.mark.px / 2 - y);
+      if (r < e.mark.px * 0.75 && r * 0.6 <= bd) { bd = r * 0.6; best = id; }
     }
-    return bd < Math.max(28, this.w / 28) ? best : null;
+    return best;
   }
 
   // ---------------------------------------------------------- 鏡頭

@@ -123,8 +123,15 @@ function wire(s) {
       if (a.type === 'recall') toast(`${a.n} 台救護車已調離，現場能量下降`, 'warn');
     })
     .on('allClear', () => radio({ type: 'clear' }))
-    .on('worsen', ({ p, from }) => {
-      if (from === 'yellow') { toast('一名黃色傷患無人照顧，惡化為紅色', 'bad'); audio.warn(); } else {
+    .on('turn', ({ p }) => {
+      audio.turn();
+      if (p.cared) toast(`一名${SEV[p.sev]}色傷患病情突然變差，圈圈會繼續減少`, 'bad');
+    })
+    .on('worsen', ({ from, cared }) => {
+      if (from === 'green') { toast('一名綠色傷患症狀加重，改列黃色', 'warn'); audio.warn(); } else if (from === 'yellow') {
+        toast(cared ? '一名黃色傷患病情惡化，改列紅色' : '一名黃色傷患無人照顧，惡化為紅色', 'bad');
+        audio.warn();
+      } else {
         toast('一名紅色傷患在等待中死亡', 'bad');
         audio.loss();
         document.body.classList.remove('loss');
@@ -363,6 +370,7 @@ function drawCard() {
     tail += { good: '有餘裕，可以送。', tight: '會偏緊。', early: '現在送太早。' }[sim.assessGreen()];
   }
   if (!p.cared && p.sev !== 'green') tail = `<b class="no">沒有救護員照顧，傷情正在惡化。</b>${tail}`;
+  else if (p.unstable) tail = `<b class="no">病情不穩，${p.sev === 'red' ? '可能死亡' : `可能轉${p.sev === 'green' ? '黃' : '紅'}`}。</b>${tail}`;
   if (p.prep > 0) {
     html('card-after', p.cared ? '救護員正在處置，完成後才能搬運。' : '<b class="no">沒有救護員可以處置，傷情正在惡化。</b>');
     html('btn-act', `處置中<small>還要 ${Math.ceil(p.prep)} 秒</small>`);
@@ -393,6 +401,7 @@ function measureInsets() {
 
 // ---------------------------------------------------------------- 事件
 function bindInput() {
+  new ResizeObserver(measureInsets).observe($('dock'));      // 傷情卡文字換行時，提示跟著往上移
   document.addEventListener('click', (e) => {
     const t = e.target.closest('button');
     if (!t) return;

@@ -11,7 +11,7 @@ const VERDICT = {
 // 這一局扣最多分的原因，轉成一段看得懂的檢討
 export function insight(sim, r) {
   const f = r.facts;
-  const left = r.bySev.red.stay + r.bySev.yellow.stay;
+  const left = sim.patients.filter((p) => p.state === 'mat' && (p.sev === 'red' || p.sev === 'yellow')).length;
   // 挑後果最重的一次：後來死亡 > 紅色 > 黃色
   const fate = (b) => (sim.patients.find((p) => p.id === b.pid).diedAt ? 4 : b.sev === 'red' ? 2 : 1);
   const [hit, b] = sim.dispatches.filter((d) => d.verdict !== 'good').flatMap((d) => d.blocked.map((x) => [d, x]))
@@ -36,11 +36,12 @@ export function insight(sim, r) {
   if (list[0][0] >= 3) {
     const [title, text] = list[0][1]();
     // 標題先講整體表現，再講最值得改的一件事；分數高卻只看到缺失，會讓人不知道自己做得好不好
-    if (r.grade === 'A') return ['現場救護能量掌握得當', `${left ? '' : '紅黃都送出了。'}最值得改進的一點，${title}：${text}`];
+    if (r.grade === 'A') return ['現場救護能量掌握得當', `${left || r.died ? '' : '紅黃都送出了。'}最值得改進的一點，${title}：${text}`];
     if (r.grade === 'B') return [`大致掌握，但${title}`, text];
     return [title, text];
   }
   if (left) return ['後送時機大致正確，但還有重傷留在現場', `結束時仍有 ${left} 名紅黃傷患沒有送出。紅黃處置完成後，要最先使用現場的車。`];
+  if (r.died && r.died === f.sparedDead) return ['現場救護能量掌握得當', `有 ${r.died} 名傷患在照顧下仍然惡化死亡，當時沒有機會送走，不扣分。檢傷結果會變，持續重新評估才能及早發現。`];
   if (r.died) return ['後送時機大致正確，但仍有人沒等到車', '盡早送出已處置完成的紅色，並注意現場救護員是否足夠照顧其他人。'];
   return ['現場救護能量掌握得當', '紅黃都及時送出，輕傷則在車輛有餘裕時才送。'];
 }
@@ -50,6 +51,14 @@ const TAKEAWAY = {
   medium: '能量是會變的。聽到增援就可以放手送輕傷；聽到車輛調走或第二波傷患，就先把車留住。',
   hard: '車少時，輕傷先留在綠區照顧。等搜救組確認全部救出、紅黃也都上車之後，再送輕傷。',
 };
+
+// 傷情變化：說明哪些惡化不是玩家的責任
+function changes(r) {
+  const f = r.facts;
+  const list = [[f.raised, '綠轉黃'], [f.worsened, '黃轉紅'], [r.died, '死亡']].filter(([n]) => n).map(([n, name]) => `${name} ${n} 名`);
+  if (!list.length) return '';
+  return `<p class="fine">表格依最初的檢傷顏色統計。現場的傷情變化：${list.join('、')}。${f.spared ? `其中 ${f.spared} 名在照顧下仍然惡化，當時也沒有機會送走，不扣分。` : ''}</p>`;
+}
 
 export function renderDebrief(root, sim, r, level) {
   const [title, text] = insight(sim, r);
@@ -73,6 +82,7 @@ export function renderDebrief(root, sim, r, level) {
     return `<tr><td><span class="sw ${s}">${SEV[s]}</span></td>${cell(b.total)}${cell(b.sent, s === 'black')}${cell(b.stay, s === 'red')}${s === 'black' ? '<td class="n">－</td>' : cell(b.died, true)}${cell(b.left, true)}</tr>`;
   }).join('')}
     </table></div>
+    ${changes(r)}
     <details><summary>大傷白板：${sim.dispatches.length} 筆後送紀錄</summary>
       <div class="scroll"><table>
         <tr><th>時間</th><th>救護車</th><th>檢傷</th><th>派出後現場剩餘</th><th>時機</th></tr>

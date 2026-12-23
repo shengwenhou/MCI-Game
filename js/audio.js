@@ -178,6 +178,7 @@ class Audio {
   select() { this.tone(620, 700, 0, 0.07, 0.1, 'triangle'); }
   dispatch() { this.tone(392, 523, 0, 0.12, 0.2, 'triangle'); this.tone(659, 784, 0.1, 0.18, 0.18, 'triangle'); this.noise(0.05, 0.12, 0.12, 900); }
   warn() { this.duck(0.25, 0.55); this.tone(330, 262, 0, 0.2, 0.2, 'triangle'); }
+  turn() { this.duck(0.3, 0.6); this.tone(587, 440, 0, 0.13, 0.17, 'triangle'); this.tone(440, 330, 0.13, 0.2, 0.17, 'triangle'); }
   error() { this.tone(220, 180, 0, 0.14, 0.16, 'square'); }
   car() { this.duck(0.4, 0.65); this.tone(720, 930, 0, 0.22, 0.14); this.tone(930, 720, 0.22, 0.24, 0.14); }
   radio() { this.duck(0.6); this.noise(0, 0.16, 0.22, 1900); this.tone(1250, 1250, 0.14, 0.09, 0.14, 'square'); this.tone(1250, 1250, 0.28, 0.09, 0.14, 'square'); }

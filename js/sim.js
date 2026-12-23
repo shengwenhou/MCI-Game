@@ -2,7 +2,7 @@
 // 核心概念：車輛停在現場 = 有車可送 + 有 2 名救護員在照顧傷患。車開走，兩者一起離開。
 
 import {
-  DURATION, RESERVE, BASE_STAFF, STAFF_PER_CAR, CARE, DECAY, CALLSIGNS, NOTES,
+  DURATION, RESERVE, BASE_STAFF, STAFF_PER_CAR, CARE, DECAY, TURN, CALLSIGNS, NOTES,
 } from './levels.js';
 
 export const WALK_IN = 6.5;      // 傷患從事故點送到地墊
@@ -27,6 +27,8 @@ export class Sim {
   constructor(level, seed = Date.now()) {
     this.level = level;
     this.rng = makeRng(seed);
+    this.dice = makeRng(seed ^ 0x5bd1e995);   // 病情突變另用一組亂數，不影響傷患與車輛的排程
+    this.findSlot = null;    // 由 3D 場景提供：在新地墊上找離傷患最近的空位
     this.t = 0;
     this.over = false;
     this.patients = [];
@@ -295,15 +297,20 @@ export class Sim {
         note: notes[Math.floor(this.rng() * notes.length)],
         slot: this._matSlot(sev), arrivedAt: this.t, matAt: null, dispatchedAt: null,
         carWait: 0, noCarWait: 0, aloneSec: 0, carId: null,
+        unstable: false, luck: [],       // luck：在照顧下仍惡化、玩家也沒有機會送走的那幾次
       };
       this.patients.push(p);
       this.emit('arrive', { p });
     }
   }
 
-  _matSlot(sev) {
-    const used = new Set(this.patients
+  _usedSlots(sev) {
+    return new Set(this.patients
       .filter((p) => p.sev === sev && ['incoming', 'mat', 'loading'].includes(p.state)).map((p) => p.slot));
+  }
+
+  _matSlot(sev) {
+    const used = this._usedSlots(sev);
     let i = 0;
     while (used.has(i)) i++;
     return i;
@@ -394,11 +401,13 @@ export class Sim {
           p.prep = Math.max(0, p.prep - dt);
           if (p.prep === 0) this.emit('ready', { p });
         }
-        // 有人照顧時，黃、綠會慢慢回穩
-        if (!DECAY[p.sev].cared) p.health = Math.min(1, p.health + dt / 60);
+        // 有人照顧時，黃、綠會慢慢回穩；發生過突變的不會
+        if (!DECAY[p.sev].cared && !p.unstable) p.health = Math.min(1, p.health + dt / 60);
       } else if (p.sev !== 'green') p.aloneSec += dt;
 
-      const rate = p.cared ? DECAY[p.sev].cared : DECAY[p.sev].alone;
+      const turn = TURN[p.sev];
+      if (this.t - p.matAt > TURN.grace && this.dice() < dt / (p.cared ? turn.cared : turn.alone)) this._turn(p);
+      const rate = !p.cared ? DECAY[p.sev].alone : p.unstable ? turn.fall : DECAY[p.sev].cared;
       if (rate) p.health -= dt / rate;
 
       if (p.sev !== 'green' && p.prep <= 0) {
@@ -423,17 +432,32 @@ export class Sim {
     this.emit('noCar', { p, cause });
   }
 
+  // 病情突變：只讓圈圈少一截，變色仍要等圈圈歸零，玩家才來得及反應
+  _turn(p) {
+    p.unstable = true;
+    p.turnedAt = this.t;
+    p.health = Math.min(p.health, Math.max(TURN.floor, p.health - TURN.drop));
+    this.emit('turn', { p });
+  }
+
   _worsen(p) {
-    if (p.sev === 'green') {
+    const from = p.sev;
+    const { cared } = p;
+    if (from === 'green' && !cared && this.dice() >= TURN.greenUp) {
       p.state = 'left';
       this.emit('left', { p });
       return;
     }
-    const from = p.sev;
-    if (from === 'yellow') {
+    // 突變後在照顧下仍惡化，而且不是有車卻放著不送：玩家盡力了，評分不追究
+    if (cared && p.unstable && p.carWait <= 8) p.luck.push(from);
+    if (from === 'green') {
+      p.sev = 'yellow';
+      p.health = 0.75;
+      p.note = '重新檢傷：症狀加重，無法自行行走';
+      p.raisedAt = this.t;
+    } else if (from === 'yellow') {
       p.sev = 'red';
       p.health = 0.75;
-      p.prep = p.prep > 0 ? p.prep : 0;
       p.note = '傷情惡化：脈搏細速，意識變差';
       p.worsenedAt = this.t;
     } else {
@@ -444,10 +468,11 @@ export class Sim {
       p.diedAt = this.t;
     }
     p.cared = false;
+    p.unstable = false;
     p.carWait = 0;
     p.slot = -1;
-    p.slot = this._matSlot(p.sev);
-    this.emit('worsen', { p, from });
+    p.slot = this.findSlot?.(p, this._usedSlots(p.sev)) ?? this._matSlot(p.sev);
+    this.emit('worsen', { p, from, cared });
   }
 
   _measure(dt) {

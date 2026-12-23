@@ -19,7 +19,7 @@ export const LAYOUTS = {
       red: { x: -5.15, z: 1.25, w: 9, d: 5.3, cols: 5, rows: 2 },
       yellow: { x: 5.15, z: 1.25, w: 9, d: 5.3, cols: 6, rows: 2 },
     },
-    bayZ: 8.25, bayGap: 2.3, perRow: 10, bays: 10, roadZ: 13.0, outZ: 15.9, triage: [-1.2, -10.1], team: [0.4, -12.6], front: 4.7, mid: -1.95, back: -8.5,
+    bayZ: 8.25, bayGap: 2.3, perRow: 10, bays: 10, roadZ: 13.0, outZ: 15.9, triage: [-1.2, -10.1], teams: [[12.3, -1.95], [-10.55, 0.5, -10.5, 4.45]], front: 4.7, mid: -1.95, back: -8.5,
     bus: { x: -13.75, z: -6.6, ry: -0.13, roll: 0.035, door: [-10.9, -9.6] }, officer: [-11.7, 4.6, 0.9], pitch: 0.86, half: 10.1, far: -9.5, near: 9.9, nose: 1.4,
     side: 10.65, lean: -5.4, menu: { t: [-3.0, 2.3, -3.0], yaw: 0.36, pitch: 0.185, dist: 29, shift: 0.42 },
   },
@@ -30,7 +30,7 @@ export const LAYOUTS = {
       red: { x: -3.35, z: 2.0, w: 5.9, d: 7.5, cols: 3, rows: 3 },
       yellow: { x: 3.35, z: 2.0, w: 5.9, d: 7.5, cols: 4, rows: 3 },
     },
-    bayZ: 9.6, bayGap: 2.15, perRow: 6, bays: 12, roadZ: 14.2, outZ: 14.2, triage: [-0.6, -11.9], team: [-5.4, -12.7], front: 6.4, mid: -2.1, back: -10.6,
+    bayZ: 9.6, bayGap: 2.15, perRow: 6, bays: 12, roadZ: 14.2, outZ: 14.2, triage: [-0.6, -11.9], teams: [[8.2, -2.1], [-7.3, -2.1]], front: 6.4, mid: -2.1, back: -10.6,
     bus: { x: -3.2, z: -17.6, ry: 1.36, roll: 0.0, door: [-1.2, -14.6] }, officer: [-7.8, 7.6, 0.9], pitch: 0.97, half: 6.55, far: -12.6, near: 12.4, nose: 2.4,
     side: 7.1, lean: 0, menu: { t: [0, 1.6, -5], yaw: 0.34, pitch: 0.30, dist: 36, shift: 0 },
   },
@@ -563,8 +563,9 @@ export class Stage {
     // 封鎖線：交通錐、連桿、警示帶
     const cones = []; const bars = [];
     const cx = W ? 11.2 : 7.6;
-    for (let i = 0; i < 6; i++) cones.push([cx, (W ? -8.2 : -10) + i * 2.0]);
-    for (let i = 0; i < 5; i++) bars.push(M4(cx, 0, (W ? -7.2 : -9) + i * 2.0, Math.PI / 2));
+    // 中央走道的出口不設錐，讓搬運小組進出
+    for (const i of [0, 1, 2, 4, 5]) cones.push([cx, (W ? -8.2 : -10) + i * 2.0]);
+    for (const i of [0, 1, 4]) bars.push(M4(cx, 0, (W ? -7.2 : -9) + i * 2.0, Math.PI / 2));
     for (let i = 0; i < 12; i++) cones.push([-12.4 + i * 2.25, -24.4]);
     for (const [x, z] of W ? [[-14.4, 9.0], [-14.9, 11.2], [-14.4, 17.2], [12.0, 6.6], [13.6, 7.9]] : [[-8.6, 9], [8.4, 8.4]]) cones.push([x, z]);
     this.inst(g.cone, this.solid, cones.map(([x, z], i) => M4(x, 0, z, i)), opt);

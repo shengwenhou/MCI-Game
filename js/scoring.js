@@ -13,9 +13,10 @@ export function score(sim) {
   for (const p of P) {
     if (p.orig !== 'red' && p.orig !== 'yellow') continue;
     const w = p.orig === 'red' ? 3 : 2;
+    if (p.sev === 'black' && p.luck.includes('red')) continue;    // 照顧下仍死亡，玩家沒有機會送走：不列入
     max += w;
     if (p.sev === 'black') continue;                              // 死亡
-    if (isSent(p)) got += p.orig === 'yellow' && p.sev === 'red' ? w * 0.5 : w;
+    if (isSent(p)) got += p.orig === 'yellow' && p.sev === 'red' && !p.luck.includes('yellow') ? w * 0.5 : w;
     else got += w * (p.sev === 'yellow' ? 0.5 : 0.25);            // 結束時仍滯留現場
   }
   const rescue = max ? 50 * (got / max) : 50;
@@ -43,7 +44,7 @@ export function score(sim) {
   let g = 0;
   for (const p of greens) {
     if (isSent(p)) g += 1;
-    else if (p.state !== 'left') g += L.greenHold;
+    else if (p.state !== 'left' && p.sev !== 'black') g += L.greenHold;
   }
   const blacks = P.filter((p) => p.sev === 'black');
   const covered = blacks.filter((p) => p.covered).length;
@@ -74,7 +75,10 @@ export function score(sim) {
     parts: { rescue: Math.round(rescue), timing: Math.round(timing), scene: Math.round(scene) },
     facts: {
       early, tight, order, waste, blocked,
-      worsened: count((p) => p.orig === 'yellow' && p.worsenedAt),
+      worsened: count((p) => p.worsenedAt),
+      raised: count((p) => p.raisedAt),
+      spared: count((p) => p.luck.length),                        // 照顧下仍惡化，不扣分的人數
+      sparedDead: count((p) => p.sev === 'black' && p.luck.includes('red')),
       idleSec: Math.round(sim.idleSec),
       redDelay: Math.round(redDelay),
       uncovered: blacks.length - covered,
