@@ -1,168 +1,519 @@
-// 主程式入口 — 畫面切換與事件綁定
+// 主程式：畫面切換、操作、遊戲中介面
+import { LEVELS, DURATION } from './levels.js';
+import { Sim } from './sim.js';
+import { score } from './scoring.js';
+import { audio } from './audio.js';
+import { renderDebrief, drawPlot, saveRecord, loadRecords, downloadRecord, recordDay, mmss, SEV } from './debrief.js';
 
-import { initSettings, currentSettings } from './settings.js';
-import { initGameDOM, startGame, stopGame } from './game.js';
-import { getRecords, downloadMarkdown } from './storage.js';
+const $ = (id) => document.getElementById(id);
+const SEVS = ['red', 'yellow', 'green', 'black'];
+const query = new URLSearchParams(location.search);
 
-// ===== 畫面管理 =====
-const screens = {};
-let currentScreen = 'menu';
+const CAR = '<svg viewBox="0 0 36 22" aria-hidden="true"><path d="M1.5 5.2A1.7 1.7 0 0 1 3.2 3.5h18.3v13.2H1.5z" fill="#fff"/><path d="M22.5 5.5h4.7c.7 0 1.3.3 1.7.9l3 4.4 2 .8c.7.3 1.1.9 1.1 1.6v3.5H22.5z" fill="#fff"/><path d="M24.3 7.3h2.7l2.5 3.8h-5.2z" fill="#27333d"/><path d="M1.5 11h20v2.7h-20z" fill="#d8322b"/><path d="M8.7 5h2.1v1.6h1.6v2h-1.6v1.6H8.7V8.6H7.1v-2h1.6z" fill="#d8322b"/><path d="M14.5 1.2h5.4v2.3h-5.4z" fill="#ff5a4c"/><g fill="#27333d" stroke="#fff" stroke-width="1.5"><circle cx="8" cy="17.4" r="2.9"/><circle cx="28" cy="17.4" r="2.9"/></g></svg>';
+const ICON = {
+  pause: '<svg viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>',
+  on: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor" stroke-linejoin="round"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.6a8 8 0 0 1 0 10.8"/></svg>',
+  off: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor" stroke-linejoin="round"/><path d="m16 9.5 5 5m0-5-5 5"/></svg>',
+};
 
-function initScreens() {
-  document.querySelectorAll('.screen').forEach(el => {
-    const id = el.id.replace('screen-', '');
-    screens[id] = el;
-  });
+let world;
+let sim = null;
+let level = null;
+let mode = 'menu';      // menu | brief | count | play | done
+let paused = false;
+let selected = null;
+let result = null;
+let record = null;
+let demo = null;
+let countT = 0;
+
+// ---------------------------------------------------------------- 畫面切換
+function show(name) {
+  document.body.dataset.screen = name;
+  const el = { brief: $('btn-go'), debrief: $('debrief-body') }[name];
+  if (name === 'debrief') $('debrief').scrollTop = 0;
+  if (el && el.focus) el.focus({ preventScroll: true });
 }
 
-function showScreen(name) {
-  if (screens[currentScreen]) {
-    screens[currentScreen].classList.remove('active');
+function goMenu() {
+  mode = 'menu';
+  paused = false;
+  $('pause').hidden = true;
+  $('radio').innerHTML = '';
+  $('toasts').innerHTML = '';
+  $('count').innerHTML = '';
+  select(null);
+  sim = null;
+  renderLevels();
+  startDemo();
+  show('menu');
+}
+
+// 選單背景：由系統自動示範一局
+function startDemo() {
+  const lv = LEVELS.medium;
+  demo = { sim: new Sim(lv), next: 2 };
+  world.menuMode = true;
+  world.bind(demo.sim, lv);
+  for (let i = 0; i < 280; i++) { stepDemo(0.1); world.update(0.1); }
+}
+
+function stepDemo(dt) {
+  const s = demo.sim;
+  s.update(dt);
+  if (s.over) return startDemo();
+  if (s.t < demo.next || !s.parked.length) return undefined;
+  const ready = (sev) => s.onMat(sev).find((p) => s.isReady(p));
+  const p = ready('red') || ready('yellow') || (s.assessGreen() === 'good' ? ready('green') : null);
+  if (p) { s.dispatch(p.id); demo.next = s.t + 2.5; }
+  return undefined;
+}
+
+function renderLevels() {
+  const best = {};
+  for (const r of loadRecords()) if (!best[r.level] || r.total > best[r.level].total) best[r.level] = r;
+  const extra = { easy: '陸續到場', medium: '途中會增援，也會調走', hard: '每一趟都要算' };
+  $('levels').innerHTML = Object.values(LEVELS).map((L) => `
+    <button type="button" class="level" data-level="${L.key}">
+      <h3>${L.name}</h3>
+      <span class="theme">${L.theme}</span>
+      <span class="cars" aria-label="${L.fleet} 台救護車">${CAR.repeat(L.fleet)}</span>
+      <small>${L.fleet} 台車，${extra[L.key]}${best[L.key] ? `。最佳成績 ${best[L.key].grade}（${best[L.key].total} 分）` : ''}</small>
+    </button>`).join('');
+}
+
+function openBrief(key) {
+  level = LEVELS[key];
+  mode = 'brief';
+  $('brief-title').textContent = `${level.name}：${level.theme}`;
+  $('brief-text').textContent = level.brief;
+  show('brief');
+}
+
+// ---------------------------------------------------------------- 一局
+function startGame(seed) {
+  audio.init();
+  demo = null;
+  result = null;
+  sim = new Sim(level, seed ?? Math.floor(Math.random() * 1e9));
+  world.bind(sim, level);
+  world.menuMode = false;
+  world.yawGoal = 0;
+  $('radio').innerHTML = '';
+  $('toasts').innerHTML = '';
+  select(null);
+  wire(sim);
+  show('play');
+  drawHud();
+  measureInsets();
+  mode = 'count';
+  countT = 3.2;
+  lastCount = 0;
+}
+
+function wire(s) {
+  s.on('carArrives', () => audio.car())
+    .on('alert', (a) => radio(a))
+    .on('alertHit', (a) => {
+      if (a.type === 'recall') toast(`${a.n} 台救護車已調離，現場能量下降`, 'warn');
+    })
+    .on('allClear', () => radio({ type: 'clear' }))
+    .on('worsen', ({ p, from }) => {
+      if (from === 'yellow') { toast('一名黃色傷患無人照顧，惡化為紅色', 'bad'); audio.warn(); } else {
+        toast('一名紅色傷患在等待中死亡', 'bad');
+        audio.loss();
+        document.body.classList.remove('loss');
+        void document.body.offsetWidth;
+        document.body.classList.add('loss');
+      }
+    })
+    .on('left', () => toast('一名輕傷無人看顧，自行離開現場', 'warn'))
+    .on('noCar', ({ p, cause }) => {
+      audio.noCar();
+      const d = cause[0];
+      const c = d && s.cars[d.carId];
+      const back = c ? Math.ceil(c.timer + (c.state === 'loading' ? s.level.cycle : 0)) : 0;
+      toast(`${SEV[p.sev]}色傷患可以送了，現場沒有車${d ? `。「${d.car}」正載著${d.sev === 'green' ? '輕傷' : '黑色'}，約 ${back} 秒後返回` : ''}`, 'bad nocar', 4600);
+    })
+    .on('end', finish);
+}
+
+function finish() {
+  mode = 'done';
+  select(null);
+  audio.end();
+  result = score(sim);
+  record = saveRecord(sim, result, level);
+  setTimeout(() => {
+    if (mode !== 'done') return;
+    show('debrief');
+    renderDebrief($('debrief-body'), sim, result, level);
+  }, 1300);
+}
+
+// ---------------------------------------------------------------- 無線電與提示
+const CALLS = {
+  wave: (a) => ['搜救組', `車廂內還有 ${a.n} 名受困傷患，即將送出，紅色與黃色為主。`, 'bad'],
+  recall: (a) => ['派遣員', `他處發生重大事故，現場將調走 ${a.n} 台救護車。`, 'bad'],
+  reinforce: (a) => ['派遣員', `增援救護車 ${a.n} 台已出發，即將抵達。`, 'good'],
+  clear: () => ['搜救組', '傷患已全部救出，後續不會再有新傷患。', 'good'],
+};
+
+function radio(a) {
+  const [who, text, tone] = CALLS[a.type](a);
+  const el = document.createElement('div');
+  el.className = `call ${tone}`;
+  el.innerHTML = `<b>${who}：</b>${text}${a.lead ? ' <span class="eta"></span><i class="bar"></i>' : ''}`;
+  $('radio').prepend(el);
+  audio.radio();
+  el.alert = a.lead ? a : null;
+  el.until = sim.t + (a.lead ? a.lead + 1 : 6);
+}
+
+function tickRadio() {
+  for (const el of [...$('radio').children]) {
+    if (sim.t > el.until) { el.remove(); continue; }
+    if (!el.alert) continue;
+    const left = Math.max(0, el.alert.at - sim.t);
+    el.querySelector('.eta').textContent = left > 0 ? `${Math.ceil(left)} 秒` : '';
+    el.querySelector('.bar').style.transform = `scaleX(${left / el.alert.lead})`;
   }
-  currentScreen = name;
-  if (screens[name]) {
-    screens[name].classList.add('active');
-  }
 }
 
-// ===== 初始化 =====
-function init() {
-  initScreens();
-  initSettings();
-  initGameDOM();
-  bindMainMenu();
-  bindBackButtons();
-  bindResultButtons();
+// 一次只留一則；內容相同就累計次數，不重複堆疊
+function toast(text, tone = '', ms = 2800) {
+  const box = $('toasts');
+  const old = box.lastElementChild;
+  const n = old && old.dataset.text === text ? Number(old.dataset.n) + 1 : 1;
+  const el = document.createElement('div');
+  el.className = `toast ${tone}`;
+  el.dataset.text = text;
+  el.dataset.n = n;
+  el.textContent = n > 1 ? `${text} ×${n}` : text;
+  box.replaceChildren(el);
+  setTimeout(() => el.remove(), ms);
 }
 
-// ===== 主選單按鈕 =====
-function bindMainMenu() {
-  document.getElementById('btn-instructions').addEventListener('click', () => {
-    showScreen('instructions');
-  });
-
-  document.getElementById('btn-start').addEventListener('click', () => {
-    showScreen('game');
-    startGame(currentSettings, onGameEnd);
-  });
-
-  document.getElementById('btn-settings').addEventListener('click', () => {
-    showScreen('settings');
-  });
-
-  document.getElementById('btn-export').addEventListener('click', () => {
-    renderExportList();
-    showScreen('export');
-  });
-
-  document.getElementById('btn-exit').addEventListener('click', () => {
-    showScreen('exit');
-  });
-
-  document.getElementById('btn-exit-back').addEventListener('click', () => {
-    showScreen('menu');
-  });
+// ---------------------------------------------------------------- 操作
+function select(id) {
+  selected = id;
+  if (world) world.select(id);
+  if (sim) drawCard();
 }
 
-// ===== 返回主選單按鈕（各畫面共用） =====
-function bindBackButtons() {
-  document.querySelectorAll('.btn-back').forEach(btn => {
-    btn.addEventListener('click', () => {
-      stopGame();
-      showScreen('menu');
-    });
-  });
+// 同色之中優先挑「可以送」且最危急的；重複按則輪到下一位
+function pickNext(sev) {
+  const list = sim.onMat(sev).filter((p) => sev !== 'black' || !p.covered)
+    .sort((a, b) => (sim.isReady(b) - sim.isReady(a)) || (a.health - b.health) || (a.id - b.id));
+  if (!list.length) return;
+  const at = list.findIndex((p) => p.id === selected);
+  audio.select();
+  select(list[(at + 1) % list.length].id);
 }
 
-// ===== 結算畫面按鈕 =====
-function bindResultButtons() {
-  document.getElementById('btn-replay').addEventListener('click', () => {
-    showScreen('game');
-    startGame(currentSettings, onGameEnd);
-  });
+const stock = (d) => `現場還有 ${d.carsLeft} 台車${d.soon ? `，${d.soon} 台即將到場` : ''}`;
+const PRAISE = {
+  good: (d) => (d.sev === 'green' ? [`時機適當，${stock(d)}`, 'good'] : [`${SEV[d.sev]}色送出`, 'good']),
+  tight: (d) => [`偏緊：送走輕傷後，現場只剩 ${d.carsLeft} 台車`, 'warn'],
+  early: (d) => [`過早：${d.urgent ? `還有 ${d.urgent} 名紅黃傷患，` : ''}現場只剩 ${d.carsLeft} 台車${sim.waveAlert ? '，第二波就要到了' : ''}`, 'bad'],
+  late: () => ['紅色送出，但有車之後仍等了一段時間', 'warn'],
+  order: () => ['還有紅色在等車，這台車先給了黃色', 'warn'],
+  waste: () => ['黑色占用了一台救護車與兩名救護員', 'bad'],
+};
 
-  document.getElementById('btn-result-menu').addEventListener('click', () => {
-    showScreen('menu');
-  });
+function dispatch() {
+  if (mode !== 'play' || paused || selected === null) return;
+  const res = sim.dispatch(selected);
+  if (!res.ok) { audio.error(); return; }
+  const [text, tone] = PRAISE[res.verdict](res.rec);
+  toast(text, tone);
+  if (tone === 'good') audio.dispatch(); else audio.warn();
+  select(null);
 }
 
-// ===== 遊戲結束回呼 =====
-function onGameEnd(results) {
-  renderResults(results);
-  showScreen('result');
+function act() {
+  const p = sim && sim.patients.find((x) => x.id === selected);
+  if (!p || mode !== 'play' || paused) return;
+  if (p.sev === 'black') {
+    if (sim.cover(p.id)) { audio.cover(); toast('已覆蓋，交由警方處理', 'good'); }
+    select(null);
+  } else dispatch();
 }
 
-// ===== 渲染結算畫面 =====
-function renderResults(r) {
-  const sevLabel = { heavy: '重', medium: '中', light: '輕' };
-  const s = currentSettings;
-
-  const html = `
-    <div class="result-score">
-      <span class="score-number">${r.score}</span>
-      <span class="score-grade grade-${r.grade}">${r.grade}</span>
-    </div>
-
-    <div class="result-comment">${r.comment.replace(/\n/g, '<br>')}</div>
-
-    <h3 style="margin-top:1rem;color:var(--primary);font-size:1rem;">後送統計</h3>
-    <table class="result-table">
-      <tr><th>顏色</th><th>送出</th><th>剩餘</th></tr>
-      <tr><td style="color:#e53935;">紅色（危急）</td><td>${r.dispatched.red}</td><td>${r.remaining.red}</td></tr>
-      <tr><td style="color:#fdd835;">黃色（急）</td><td>${r.dispatched.yellow}</td><td>${r.remaining.yellow}</td></tr>
-      <tr><td style="color:#43a047;">綠色（輕）</td><td>${r.dispatched.green}</td><td>${r.remaining.green}</td></tr>
-      <tr><td style="color:#999;">黑色（死亡）</td><td>${r.dispatched.black}</td><td>${r.remaining.black}</td></tr>
-      <tr style="font-weight:700;"><td>合計</td><td>${r.totalDispatched}</td><td>${r.remaining.red + r.remaining.yellow + r.remaining.green + r.remaining.black}</td></tr>
-    </table>
-
-    <h3 style="margin-top:1rem;color:var(--primary);font-size:1rem;">遊戲資訊</h3>
-    <table class="result-table">
-      <tr><th>項目</th><th>數值</th></tr>
-      <tr><td>總共生成病人</td><td>${r.totalGenerated}</td></tr>
-      <tr><td>送出百分比</td><td>${r.dispatchRate}%</td></tr>
-      <tr><td>遊戲總時長</td><td>${r.totalTime}</td></tr>
-      <tr><td>病人總人數</td><td>${s.totalPatients}</td></tr>
-      <tr><td>病人送出間隔</td><td>${s.patientInterval} 秒</td></tr>
-      <tr><td>救護車抵達間隔</td><td>${s.ambulanceInterval} 秒</td></tr>
-      <tr><td>救護車數量</td><td>${s.totalAmbulances} 台</td></tr>
-      <tr><td>嚴重度分布</td><td>${sevLabel[s.severityDistribution] || s.severityDistribution}</td></tr>
-      <tr><td>開局病人數</td><td>${s.initialPatients}</td></tr>
-    </table>
-  `;
-
-  document.getElementById('result-content').innerHTML = html;
+function setPaused(v) {
+  if (mode !== 'play' && mode !== 'count') return;
+  paused = v;
+  $('pause').hidden = !v;
+  if (v) $('btn-resume').focus();
 }
 
-// ===== 渲染匯出列表 =====
-function renderExportList() {
-  const records = getRecords();
-  const container = document.getElementById('export-list');
+// ---------------------------------------------------------------- 介面更新
+const memo = {};
+function put(id, v) { if (memo[id] !== v) { memo[id] = v; $(id).textContent = v; } }
+function html(id, v) { if (memo[`h${id}`] !== v) { memo[`h${id}`] = v; $(id).innerHTML = v; } }
 
-  if (records.length === 0) {
-    container.innerHTML = '<p class="empty-msg">尚無遊戲紀錄</p>';
+const aloneAt = new Map();          // 傷患 → 開始無人照顧的時間
+function drawHud() {
+  const left = Math.max(0, DURATION - sim.t);
+  put('clock', mmss(Math.ceil(left)));
+  $('clock').parentElement.classList.toggle('late', left < 30);
+
+  put('cars-n', String(sim.parked.length));
+  if (sim.parked.length) $('toasts').querySelector('.nocar')?.remove();      // 車到了，「沒有車」的提示就收掉
+  const eta = (c) => (c.state === 'enroute' ? c.timer - sim.t : c.state === 'away' ? c.timer : 0);
+  const rank = { parked: 0, loading: 1, arriving: 2, away: 3, enroute: 3 };
+  // 車子實際駛離前都標示「上車」，與畫面看到的車輛數一致
+  const boarding = (c) => c.state === 'loading' || (c.state === 'away' && world.fleet.loading(c.id));
+  const order = (c) => (boarding(c) ? 1 : rank[c.state]);
+  let seen = false;
+  const moving = {};                // 已派車、畫面上還沒離開的傷患
+  for (const c of world.fleet.cars.values()) if (c.phase === 'parked' && c.patient && (c.busy || c.leaving)) moving[c.patient.sev] = (moving[c.patient.sev] || 0) + 1;
+  const line = sim.fleet.sort((a, b) => order(a) - order(b) || eta(a) - eta(b));
+  // 直式或較窄的畫面放不下整排車時，同狀態的車合併成一格
+  const few = (world.layoutName === 'tall' || innerWidth < 1021) && line.length > 6;
+  const nP = sim.parked.length;
+  const nB = line.filter(boarding).length;
+  let k = 0;
+  html('pips', line.map((c) => {
+    if (few && (c.state === 'parked' || boarding(c))) {
+      const n = c.state === 'parked' ? nP : nB;
+      const first = k === 0 || (c.state !== 'parked' && k === nP);
+      k++;
+      return first ? `<li class="${c.state === 'parked' ? 'here' : 'load'} sum">${CAR}<span>${c.state === 'parked' ? '可派' : '上車'} ${n}</span></li>` : '';
+    }
+    if (c.state === 'parked') return `<li class="here">${CAR}<span>可派</span></li>`;
+    if (boarding(c)) return `<li class="load">${CAR}<span>上車</span></li>`;
+    const away = c.state !== 'arriving';
+    const next = !seen;
+    seen = true;
+    return `<li class="away${next ? ' next' : ''}">${CAR}<span>${away ? `${Math.max(1, Math.ceil(eta(c)))} 秒` : '進場'}</span></li>`;
+  }).join(''));
+
+  const staff = sim.staffOnScene;
+  const need = sim.demand;
+  put('staff-n', String(staff));
+  put('need-n', String(need));
+  const load = staff ? need / staff : need ? 2 : 0;
+  const state = load > 1 ? 'over' : load > 0.75 ? 'tight' : 'ok';
+  $('care').dataset.state = state;
+  put('care-state', { ok: '充裕', tight: '吃緊', over: '不足' }[state]);
+  $('gauge').style.width = `${Math.min(100, load * 100)}%`;
+
+  html('chips', SEVS.map((s, i) => {
+    const list = sim.onMat(s).filter((p) => s !== 'black' || !p.covered);
+    const ready = list.filter((p) => sim.isReady(p)).length;
+    // 剛放下的傷患，救護員還在走過去，不急著示警
+    for (const p of list) if (p.cared) aloneAt.delete(p.id); else if (!aloneAt.has(p.id)) aloneAt.set(p.id, sim.t);
+    const alone = s !== 'black' && list.some((p) => !p.cared && sim.t - aloneAt.get(p.id) > 2);
+    const sub = !list.length ? (moving[s] ? `上車中 ${moving[s]}` : '無') : s === 'black' ? '待覆蓋' : alone ? '無人照顧' : `可送 ${ready}`;
+    return `<button type="button" class="chip${alone ? ' alert' : ''}" data-sev="${s}" style="--sev:var(--${s})" ${list.length ? '' : 'disabled'}
+      title="選取${SEV[s]}色傷患（${i + 1}）"><i>${SEV[s]}</i><b>${list.length}</b><span>${sub}</span></button>`;
+  }).join(''));
+  const onlyBlack = sim.allClear && !sim.patients.some((p) => p.sev !== 'black' && ['mat', 'incoming'].includes(p.state))
+    && sim.onMat('black').some((p) => !p.covered);
+  put('card-empty', onlyBlack ? '只剩黑色傷患，請覆蓋並交由警方' : '點選地墊上的傷患，或按顏色選取最急的一位');
+  drawCard();
+}
+
+function drawCard() {
+  const p = selected === null ? null : sim.patients.find((x) => x.id === selected);
+  if (p && p.state !== 'mat') { selected = null; world.select(null); drawCard(); return; }
+  if ($('card').hidden !== !p) { $('card').hidden = !p; $('card-empty').hidden = !!p; measureInsets(); }
+  if (!p) return;
+  const card = $('card');
+  card.dataset.sev = p.sev;
+  card.style.setProperty('--sev', `var(--${p.sev})`);
+  put('card-sev', `${SEV[p.sev]}色`);
+  put('card-note', p.note);
+  const car = sim.parked.sort((a, b) => a.slot - b.slot)[0];
+  const after = sim.after();
+  const btn = $('btn-act');
+  const alt = $('btn-alt');
+  alt.hidden = p.sev !== 'black';
+
+  if (p.sev === 'black') {
+    html('card-after', '不占用後送能量，覆蓋後由警方接手。');
+    html('btn-act', '覆蓋，交由警方');
+    btn.disabled = false;
+    html('btn-alt', '派車後送');
+    alt.disabled = !car;
     return;
   }
-
-  container.innerHTML = '';
-  for (const record of records) {
-    const item = document.createElement('div');
-    item.className = 'export-item';
-    item.innerHTML = `
-      <div>
-        <div class="export-item-title">${record.datetime}</div>
-        <div style="font-size:0.75rem;color:var(--text-dim);">
-          得分 ${record.results.score} (${record.results.grade}) ｜
-          送出 ${record.results.totalDispatched}/${record.results.totalGenerated}
-        </div>
-      </div>
-      <button class="export-download-btn">下載</button>
-    `;
-    item.querySelector('.export-download-btn').addEventListener('click', () => {
-      downloadMarkdown(record);
-    });
-    container.appendChild(item);
+  let tail = `派車後，現場剩 <b>${after.cars}</b> 台車、<b>${after.staff}</b> 名救護員。`;
+  if (p.sev === 'green' && car && level.key === 'easy') {
+    tail += { good: '有餘裕，可以送。', tight: '會偏緊。', early: '現在送太早。' }[sim.assessGreen()];
+  }
+  if (!p.cared && p.sev !== 'green') tail = `<b class="no">沒有救護員照顧，傷情正在惡化。</b>${tail}`;
+  if (p.prep > 0) {
+    html('card-after', p.cared ? '救護員正在處置，完成後才能搬運。' : '<b class="no">沒有救護員可以處置，傷情正在惡化。</b>');
+    html('btn-act', `處置中<small>還要 ${Math.ceil(p.prep)} 秒</small>`);
+    btn.disabled = true;
+  } else if (!car) {
+    const eta = sim.cars.filter((c) => !c.recalled && ['away', 'arriving', 'enroute'].includes(c.state))
+      .map((c) => (c.state === 'enroute' ? c.timer - sim.t : c.timer));
+    html('card-after', '現場沒有救護車，傷患只能在地墊上等。');
+    html('btn-act', `無車可派${eta.length ? `<small>最快 ${Math.max(1, Math.ceil(Math.min(...eta)))} 秒後到場</small>` : ''}`);
+    btn.disabled = true;
+  } else {
+    html('card-after', tail);
+    html('btn-act', `派車後送<small>${car.name}</small>`);
+    btn.disabled = false;
   }
 }
 
-// ===== 啟動 =====
-document.addEventListener('DOMContentLoaded', init);
+function measureInsets() {
+  const top = $('top').getBoundingClientRect();
+  const dock = $('dock').getBoundingClientRect();
+  if (!top.height) return;
+  document.documentElement.style.setProperty('--top-h', `${top.bottom}px`);
+  document.documentElement.style.setProperty('--dock-h', `${innerHeight - dock.top + 12}px`);
+  // 以卡片展開時的高度預留，避免選取時鏡頭跳動
+  const reserve = innerWidth <= 760 ? 118 : innerHeight <= 480 ? 58 : 84;
+  world.setInsets({ top: top.bottom + (innerHeight <= 480 ? 2 : 8), bottom: Math.min(innerHeight * 0.3, reserve), left: 8, right: 8 });
+}
+
+// ---------------------------------------------------------------- 事件
+function bindInput() {
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.level) { audio.init(); audio.select(); openBrief(t.dataset.level); } else if ('home' in t.dataset) goMenu();
+    else if ('again' in t.dataset) startGame();
+    else if ('save' in t.dataset) downloadRecord(record);
+    else if (t.dataset.sev && mode === 'play' && !paused) pickNext(t.dataset.sev);
+    else if (t.dataset.rec) downloadRecord(loadRecords()[Number(t.dataset.rec)]);
+  });
+  $('btn-go').onclick = () => startGame();
+  $('btn-act').onclick = act;
+  $('btn-alt').onclick = dispatch;
+  $('btn-pause').innerHTML = ICON.pause;
+  $('btn-pause').onclick = () => setPaused(true);
+  $('btn-resume').onclick = () => setPaused(false);
+  const mute = () => {
+    $('btn-mute').innerHTML = audio.on ? ICON.on : ICON.off;
+    $('btn-mute').setAttribute('aria-label', audio.on ? '關閉音效' : '開啟音效');
+  };
+  mute();
+  $('btn-mute').onclick = () => { audio.toggle(); mute(); };
+  $('btn-records').onclick = () => {
+    const list = loadRecords();
+    $('records-list').innerHTML = list.length ? list.map((r, i) => `<div class="rec"><div><b>${r.levelName} ${r.grade}（${r.total} 分）</b><br><span class="fine">${recordDay(r)}，${r.title}</span></div>
+      <button type="button" class="btn" data-rec="${i}">下載</button></div>`).join('') : '<p style="margin-top:14px">還沒有紀錄，先玩一局吧。</p>';
+    show('records');
+  };
+
+  // 點選傷患；拖曳則小幅轉動視角
+  const cv = $('stage');
+  let down = null;
+  cv.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, yaw: world.yawGoal, drag: false }; });
+  addEventListener('pointermove', (e) => {
+    if (!down || (mode !== 'play' && mode !== 'count')) return;
+    const dx = e.clientX - down.x;
+    if (Math.abs(dx) > 14) down.drag = true;
+    if (down.drag) world.yawGoal = Math.max(-0.5, Math.min(0.5, down.yaw - dx * 0.0022));
+  });
+  addEventListener('pointerup', (e) => {
+    if (down && !down.drag && e.target === cv && mode === 'play' && !paused) {
+      const id = world.pick(e.clientX, e.clientY);
+      if (id !== null && id !== selected) audio.select();
+      select(id);
+    }
+    down = null;
+  });
+
+  addEventListener('keydown', (e) => {
+    if (e.repeat) return;
+    if (e.key === 'm' || e.key === 'M') $('btn-mute').click();
+    if (mode !== 'play') return;
+    if (e.key === 'p' || e.key === 'P') setPaused(!paused);
+    if (paused) return;
+    const i = ['1', '2', '3', '4'].indexOf(e.key);
+    if (i >= 0) pickNext(SEVS[i]);
+    if (e.key === 'Escape') select(null);
+    if ((e.key === 'Enter' || e.key === ' ') && selected !== null && !document.activeElement.closest?.('#top')) {
+      e.preventDefault();
+      if (!$('btn-act').disabled) act(); else audio.error();
+    }
+  });
+  addEventListener('resize', () => {
+    world.resize();
+    if (sim) measureInsets();
+    if (mode === 'done' && $('plot')) drawPlot($('plot'), sim);
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') setPaused(true); });
+}
+
+// ---------------------------------------------------------------- 主迴圈
+let last = 0;
+let hudT = 0;
+let lastCount = 0;
+
+function advance(dt) {
+  if (mode === 'count') {
+    countT -= dt;
+    const n = Math.ceil(countT);
+    if (countT <= 0) { mode = 'play'; $('count').innerHTML = ''; audio.go(); } else if (n !== lastCount && n <= 3) {
+      lastCount = n;
+      $('count').innerHTML = `<span>${n}</span>`;
+      audio.tick();
+    }
+  } else if (mode === 'play') {
+    sim.update(dt);
+    tickRadio();
+    hudT -= dt;
+    if (hudT <= 0 && sim) { hudT = 0.1; drawHud(); }
+  } else if (demo) stepDemo(dt);
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const raw = (now - last) / 1000;
+  last = now;
+  const dt = Math.min(raw, 0.1);
+  if (!paused) { advance(dt); world.update(dt); }
+  world.render();
+  if (raw < 0.25) world.tune(raw * 1000);
+}
+
+(async function boot() {
+  try {
+    const { STAGE_TEXT } = await import('./stage.js');
+    const { World } = await import('./world.js');
+    if (document.fonts) await Promise.race([Promise.all([document.fonts.load('900 40px "Noto Sans TC"', STAGE_TEXT), document.fonts.load('700 40px "Noto Sans TC"', STAGE_TEXT)]), new Promise((r) => { setTimeout(r, 2500); })]);
+    world = await World.create($('stage'), (k) => { const b = $('load-bar'); if (b) b.style.transform = `scaleX(${k})`; });
+  } catch (err) {
+    console.error(err);
+    // 分清楚是網路問題還是裝置問題，使用者才知道該怎麼辦
+    const gl = (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; } })();
+    const text = !gl || typeof DecompressionStream === 'undefined'
+      ? '這台裝置的瀏覽器無法顯示 3D 畫面。請更新瀏覽器，或改用 Chrome、Safari、Edge 開啟。'
+      : err.message === 'THREE_UNAVAILABLE'
+        ? '無法下載 3D 元件。請確認網路可連到 cdn.jsdelivr.net，再重新載入。'
+        : '現場素材沒有下載完成，可能是網路中斷。請確認連線後重新載入。';
+    $('loading').innerHTML = `<p>${text}</p><button type="button" class="btn primary">重新載入</button>`;
+    $('loading').querySelector('button').onclick = () => location.reload();
+    return;
+  }
+  bindInput();
+  goMenu();
+  if (LEVELS[query.get('level')]) openBrief(query.get('level'));
+  if (query.has('debug')) {
+    window.__mci = {
+      get sim() { return sim; }, get world() { return world; }, get mode() { return mode; },
+      start(key, seed) { level = LEVELS[key]; startGame(seed); countT = 0.01; },
+      // 快轉：用固定打法推進到指定秒數，供檢查畫面使用
+      run(to, policy) {
+        let next = sim.t;
+        while (mode !== 'done' && sim.t < to) {
+          advance(0.05); world.update(0.05);
+          if (policy && mode === 'play' && sim.t >= next && sim.parked.length) {
+            const p = policy(sim);
+            if (p) { select(p.id); dispatch(); next = sim.t + 2.2; }
+          }
+        }
+        drawHud(); world.render();
+      },
+    };
+  }
+  requestAnimationFrame((t) => { last = t; frame(t); });
+}());

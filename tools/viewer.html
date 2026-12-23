@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>素材檢視</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#9aa4ab}canvas{width:100vw;height:100vh;display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+import T from '../js/three.js';
+import { loadPack, loadPBR, loadTex } from '../js/assets.js';
+const q = new URLSearchParams(location.search);
+const r = new T.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true });
+r.setPixelRatio(devicePixelRatio); r.setSize(innerWidth, innerHeight, false);
+r.toneMapping = T.AgXToneMapping; r.toneMappingExposure = 1.15; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFSoftShadowMap;
+const s = new T.Scene(); s.background = new T.Color('#9fb0ba');
+const cam = new T.PerspectiveCamera(28, innerWidth / innerHeight, 0.1, 200);
+const pm = new T.PMREMGenerator(r);
+const env = new T.Scene(); env.add(new T.Mesh(new T.SphereGeometry(50, 32, 16), new T.ShaderMaterial({ side: T.BackSide,
+  vertexShader: 'varying vec3 p; void main(){p=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: 'varying vec3 p; void main(){ float h=normalize(p).y; vec3 sky=mix(vec3(1.1,1.15,1.2),vec3(.35,.55,.95),smoothstep(0.,.7,h)); vec3 g=vec3(.22,.21,.2); gl_FragColor=vec4(mix(g,sky,smoothstep(-.03,.03,h)),1.); }' })));
+s.environment = pm.fromScene(env, 0.02).texture;
+const sun = new T.DirectionalLight('#fff0d8', 3.4); sun.position.set(-7, 11, 7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, far: 40 }); sun.shadow.normalBias = 0.02; s.add(sun);
+const fl = new T.Mesh(new T.PlaneGeometry(80, 80), new T.MeshStandardMaterial({ color: '#7b7f82', roughness: 0.95 })); fl.rotation.x = -Math.PI / 2; fl.receiveShadow = true; s.add(fl);
+window.load = async (name) => {
+  const g = await loadPack(name); const m = await loadPBR(name); if (window.nrm) { m.normalMap = await loadTex(name + '_n.webp'); m.normalScale.set(1, -1); } const scene = new T.Group(); const by = {};
+  for (const [k, geo] of Object.entries(g.mesh)) { const n = by[k] = new T.Mesh(geo, m); n.castShadow = n.receiveShadow = true; scene.add(n); }
+  s.add(scene);
+  if (by.wheel) { const w = by.wheel; w.visible = false; for (const z of (window.axles || [1.74, -1.62])) for (const sx of [-1, 1]) { const k = w.clone(); k.visible = true; k.position.set(sx * (window.track || 0.84), window.wr || 0.345, z); if (sx < 0) k.rotation.y = Math.PI; scene.add(k); } }
+  window.parts = by; return Object.keys(by);
+};
+window.view = (yaw, pitch, d, y = 1.1, x = 0, z = 0) => { const a = yaw * Math.PI / 180, p = pitch * Math.PI / 180; cam.position.set(x + Math.sin(a) * Math.cos(p) * d, y + Math.sin(p) * d, z + Math.cos(a) * Math.cos(p) * d); cam.lookAt(x, y, z); r.render(s, cam); };
+window.T = T; window.scene = s; window.ready = true;
+</script>

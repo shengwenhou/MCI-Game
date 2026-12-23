@@ -2,209 +2,128 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#18242e">
+  <meta name="description" content="後送官訓練遊戲：在有限的救護車與救護員之間，決定誰先送、輕傷何時送。">
   <title>大量傷患後送訓練</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='16' height='16' fill='%233a4046'/><rect x='16' width='16' height='16' fill='%2323924a'/><rect y='16' width='16' height='16' fill='%23c92a26'/><rect x='16' y='16' width='16' height='16' fill='%23eeb71a'/></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/game.css">
 </head>
-<body>
+<body data-screen="loading">
+  <canvas id="stage" aria-label="災難現場 3D 畫面：四色檢傷地墊與救護車停車格"></canvas>
 
-  <!-- ========== 主選單 ========== -->
-  <div id="screen-menu" class="screen active">
-    <div class="menu-container">
-      <h1 class="game-title">大量傷患後送訓練</h1>
-      <div class="menu-buttons">
-        <button id="btn-instructions" class="menu-btn">遊戲準備</button>
-        <button id="btn-start" class="menu-btn menu-btn-primary">開始遊戲</button>
-        <button id="btn-settings" class="menu-btn">遊戲設定</button>
-        <button id="btn-export" class="menu-btn">資料匯出</button>
-        <button id="btn-exit" class="menu-btn">退出遊戲</button>
+  <!-- 載入中／無法執行 -->
+  <div id="loading" class="center-note" role="status"><p>現場架設中</p><div class="load-track"><i id="load-bar"></i></div></div>
+
+  <!-- 主選單 -->
+  <main id="menu" class="screen">
+    <div class="menu-copy">
+      <h1>大量傷患<br>後送訓練</h1>
+      <p>你是後送官。救護車停在現場時，車上的救護員就在地墊上照顧傷患；車一開走，運能和人力一起離開。</p>
+    </div>
+    <div class="levels" id="levels"></div>
+    <nav class="menu-links">
+      <button type="button" class="link" id="btn-records">成績紀錄</button>
+    </nav>
+  </main>
+
+  <!-- 任務簡報 -->
+  <section id="brief" class="screen sheet-wrap" aria-labelledby="brief-title">
+    <div class="sheet">
+      <h2 id="brief-title"></h2>
+      <p id="brief-text" class="lead"></p>
+      <dl class="rules">
+        <div>
+          <dt>車開走，人也走</dt>
+          <dd>每台救護車帶 2 名救護員。停在現場時照顧傷患，派車後要等它回來。</dd>
+        </div>
+        <div>
+          <dt>人手不夠就會惡化</dt>
+          <dd>一名救護員可照顧
+            <b class="t-red">紅 1</b>、<b class="t-yellow">黃 3</b> 或 <b class="t-green">綠 5</b> 名。沒人照顧時，黃會轉紅，紅會死亡，綠會自行離開。</dd>
+        </div>
+        <div>
+          <dt>點傷患，再派車</dt>
+          <dd>紅黃處置完成後儘速送。輕傷送不送，看現場還剩多少車與人。
+            <span class="legend"><i class="mk ready"></i>可以送<i class="mk treat"></i>處置中<i class="mk alone"></i>無人照顧</span></dd>
+        </div>
+        <div>
+          <dt>黑色不派車</dt>
+          <dd>點選後覆蓋，交由警方處理。</dd>
+        </div>
+      </dl>
+      <div class="actions">
+        <button type="button" class="btn primary" id="btn-go">開始後送</button>
+        <button type="button" class="btn" data-home>回主選單</button>
       </div>
     </div>
+  </section>
+
+  <!-- 遊戲中介面 -->
+  <div id="hud" class="screen">
+    <header id="top">
+      <div class="clock"><b id="clock">4:30</b><span>剩餘時間</span></div>
+      <div class="meter" id="fleet">
+        <p>可派救護車 <b id="cars-n">0</b> 台</p>
+        <ul id="pips" aria-hidden="true"></ul>
+      </div>
+      <div class="meter" id="care">
+        <p>救護員 <b id="staff-n">0</b> 名<span>，照顧需要 <b id="need-n">0</b> 名</span></p>
+        <div class="gauge"><i id="gauge"></i></div>
+        <em id="care-state">充裕</em>
+      </div>
+      <div class="tools">
+        <button type="button" id="btn-mute" aria-label="關閉音效" title="音效（M）"></button>
+        <button type="button" id="btn-pause" aria-label="暫停" title="暫停（P）"></button>
+      </div>
+    </header>
+    <div id="radio" role="status" aria-live="polite"></div>
+    <div id="toasts" role="status" aria-live="polite"></div>
+
+    <div id="dock">
+      <div id="card" hidden>
+        <div class="who">
+          <strong id="card-sev"></strong>
+          <span id="card-note"></span>
+        </div>
+        <p id="card-after"></p>
+        <div class="card-actions">
+          <button type="button" class="btn primary" id="btn-act"></button>
+          <button type="button" class="btn" id="btn-alt" hidden></button>
+        </div>
+      </div>
+      <p id="card-empty">點選地墊上的傷患，或按顏色選取最急的一位</p>
+      <div id="chips" role="group" aria-label="依顏色選取傷患"></div>
+    </div>
+    <div id="count" aria-live="assertive"></div>
   </div>
 
-  <!-- ========== 遊戲準備說明 ========== -->
-  <div id="screen-instructions" class="screen">
-    <div class="panel">
-      <h2>遊戲準備</h2>
-      <div class="instructions-text">
-        <p>請準備大傷白板登錄送出的病人與救護車，建議由左至右的欄位分別為：</p>
-        <div class="instructions-columns">
-          <span class="col-tag">時間</span>
-          <span class="col-tag">救護車呼號</span>
-          <span class="col-tag">病人嚴重度</span>
-          <span class="col-tag">接受醫院</span>
-        </div>
-      </div>
-      <button class="btn-back">返回主選單</button>
-    </div>
-  </div>
-
-  <!-- ========== 遊戲設定 ========== -->
-  <div id="screen-settings" class="screen">
-    <div class="panel panel-settings">
-      <h2>遊戲設定</h2>
-      <div class="settings-grid">
-        <div class="setting-row">
-          <label>病人總人數</label>
-          <div class="setting-control">
-            <button class="adj-btn" data-setting="totalPatients" data-dir="-1">－</button>
-            <span id="val-totalPatients" class="setting-value">50</span>
-            <button class="adj-btn" data-setting="totalPatients" data-dir="1">＋</button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <label>病人送出間隔（秒）</label>
-          <div class="setting-control">
-            <button class="adj-btn" data-setting="patientInterval" data-dir="-1">－</button>
-            <span id="val-patientInterval" class="setting-value">10</span>
-            <button class="adj-btn" data-setting="patientInterval" data-dir="1">＋</button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <label>救護車抵達間隔（秒）</label>
-          <div class="setting-control">
-            <button class="adj-btn" data-setting="ambulanceInterval" data-dir="-1">－</button>
-            <span id="val-ambulanceInterval" class="setting-value">8</span>
-            <button class="adj-btn" data-setting="ambulanceInterval" data-dir="1">＋</button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <label>總共救護車數量（台）</label>
-          <div class="setting-control">
-            <button class="adj-btn" data-setting="totalAmbulances" data-dir="-1">－</button>
-            <span id="val-totalAmbulances" class="setting-value">10</span>
-            <button class="adj-btn" data-setting="totalAmbulances" data-dir="1">＋</button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <label>嚴重度分布</label>
-          <div class="setting-control severity-btns">
-            <button class="sev-btn" data-sev="light">輕</button>
-            <button class="sev-btn active" data-sev="medium">中</button>
-            <button class="sev-btn" data-sev="heavy">重</button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <label>開局病人數</label>
-          <div class="setting-control">
-            <button class="adj-btn" data-setting="initialPatients" data-dir="-1">－</button>
-            <span id="val-initialPatients" class="setting-value">1</span>
-            <button class="adj-btn" data-setting="initialPatients" data-dir="1">＋</button>
-          </div>
-        </div>
-      </div>
-      <button class="btn-back">返回主選單</button>
-    </div>
-  </div>
-
-  <!-- ========== 遊戲畫面 ========== -->
-  <div id="screen-game" class="screen">
-    <!-- 頂部資訊列 -->
-    <div id="game-header">
-      <span id="game-timer">00:00</span>
-      <span id="game-info">已進場: <span id="game-generated">0</span> / <span id="game-total">50</span></span>
-      <span id="game-dispatched-info">已送出: <span id="game-dispatched">0</span></span>
-    </div>
-
-    <!-- 遊戲主區域 -->
-    <div id="game-area">
-      <!-- 左側治療區 -->
-      <div id="treatment-area">
-        <div id="zone-red" class="zone zone-red">
-          <div class="zone-label">紅色（危急）</div>
-          <div class="zone-patients"></div>
-        </div>
-        <div id="zone-yellow" class="zone zone-yellow">
-          <div class="zone-label">黃色（急）</div>
-          <div class="zone-patients"></div>
-        </div>
-        <div id="zone-green" class="zone zone-green">
-          <div class="zone-label">綠色（輕）</div>
-          <div class="zone-patients"></div>
-        </div>
-        <div id="zone-black" class="zone zone-black">
-          <div class="zone-label">黑色（死亡）</div>
-          <div class="zone-patients"></div>
-        </div>
-      </div>
-
-      <!-- 右側道路/停放區 -->
-      <div id="road-area">
-        <div class="road-label">🚑 救護車停放區</div>
-        <div id="ambulance-parking"></div>
+  <!-- 暫停 -->
+  <section id="pause" class="overlay" hidden>
+    <div class="sheet small">
+      <h2>已暫停</h2>
+      <div class="actions">
+        <button type="button" class="btn primary" id="btn-resume">繼續</button>
+        <button type="button" class="btn" data-home>結束並回主選單</button>
       </div>
     </div>
+  </section>
 
-    <!-- 自訂派車選單 -->
-    <div id="dispatch-menu" class="hidden">
-      <div class="dispatch-title">選擇救護車</div>
-      <div id="dispatch-list"></div>
-      <button id="dispatch-cancel" class="dispatch-cancel-btn">取消</button>
+  <!-- 結算檢討 -->
+  <section id="debrief" class="screen sheet-wrap"><div class="sheet wide" id="debrief-body"></div></section>
+
+  <!-- 成績紀錄 -->
+  <section id="records" class="screen sheet-wrap">
+    <div class="sheet">
+      <h2>成績紀錄</h2>
+      <p class="fine">紀錄只存在這台裝置的瀏覽器中，保留最近 10 局。</p>
+      <div id="records-list"></div>
+      <div class="actions"><button type="button" class="btn" data-home>回主選單</button></div>
     </div>
-
-    <!-- 提示訊息 -->
-    <div id="toast" class="hidden"></div>
-
-    <!-- 倒數動畫 -->
-    <div id="countdown-overlay" class="hidden">
-      <div id="countdown-number"></div>
-    </div>
-
-    <!-- 教學提示 -->
-    <div id="tutorial-overlay" class="hidden">
-      <div class="tutorial-content">
-        <h3>操作說明</h3>
-        <ul>
-          <li>點選病人可嘗試派車</li>
-          <li>紅色與黃色病人可能需要先治療</li>
-          <li>綠色與黑色病人通常可直接派車</li>
-          <li>救護車到場後才能派出</li>
-          <li>越嚴重的病人應越優先處理</li>
-        </ul>
-        <button id="tutorial-close">瞭解！開始遊戲</button>
-      </div>
-    </div>
-
-    <!-- 全部病人已進場訊息 -->
-    <div id="all-patients-msg" class="hidden">
-      <div class="center-msg">全部病人已進入治療區</div>
-    </div>
-  </div>
-
-  <!-- ========== 結算畫面 ========== -->
-  <div id="screen-result" class="screen">
-    <div class="panel panel-result">
-      <h2>遊戲結束</h2>
-      <div id="result-content"></div>
-      <div class="result-buttons">
-        <button id="btn-replay" class="menu-btn menu-btn-primary">再玩一次</button>
-        <button id="btn-result-menu" class="menu-btn">返回主選單</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ========== 資料匯出 ========== -->
-  <div id="screen-export" class="screen">
-    <div class="panel">
-      <h2>資料匯出</h2>
-      <div id="export-list" class="export-list">
-        <p class="empty-msg">尚無遊戲紀錄</p>
-      </div>
-      <button class="btn-back">返回主選單</button>
-    </div>
-  </div>
-
-  <!-- ========== 退出畫面 ========== -->
-  <div id="screen-exit" class="screen screen-exit">
-    <div class="exit-content">
-      <h2>感謝遊玩</h2>
-      <p>大量傷患後送訓練</p>
-      <button id="btn-exit-back" class="menu-btn">返回主選單</button>
-    </div>
-  </div>
+  </section>
 
   <script type="module" src="js/main.js"></script>
 </body>

@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>人物檢視</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style><canvas id="c"></canvas>
+<script type="module">
+import T from '../js/three.js';
+import { loadPack, loadPBR, loadTex } from '../js/assets.js';
+import { initAnim, Troop, Motion, anim } from '../js/crowd.js';
+const r = new T.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true });
+r.setPixelRatio(devicePixelRatio); r.setSize(innerWidth, innerHeight, false);
+r.toneMapping = T.AgXToneMapping; r.toneMappingExposure = 1.2; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFSoftShadowMap;
+const s = new T.Scene(); s.background = new T.Color('#9fb0ba'); s.add(new T.HemisphereLight('#dfeaf5', '#6b645a', 2.2));
+const sun = new T.DirectionalLight('#fff0d8', 3.4); sun.position.set(-7, 11, 7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, far: 40 }); sun.shadow.normalBias = 0.02; s.add(sun);
+const fl = new T.Mesh(new T.PlaneGeometry(80, 80), new T.MeshStandardMaterial({ color: '#7b7f82', roughness: 0.95 })); fl.rotation.x = -Math.PI / 2; fl.receiveShadow = true; s.add(fl);
+const cam = new T.PerspectiveCamera(28, innerWidth / innerHeight, 0.1, 200);
+const troops = {};
+window.boot = async (names) => { initAnim(await loadPack('anim')); for (const n of names) { const g = await loadPack(n); const m = await loadPBR(n, { metalness: 0, metalnessMap: null }); m.normalMap = await loadTex(n + '_n.webp'); m.normalScale.set(1, -1); const t = troops[n] = new Troop(g.mesh.body, m, 64); s.add(t.mesh); } return Object.keys(anim.clips); };
+// items：[名稱, 動作, 相位, x, z, 轉角]
+window.stage = (items) => { for (const t of Object.values(troops)) t.begin(); const m = new T.Matrix4(); for (const [n, c, ph, x, z, ry] of items) { m.makeRotationY((ry || 0) * Math.PI / 180).setPosition(x, 0, z); const k = anim.clips[c]; troops[n].push(m, { a: k.at + ph * k.n, b: 0, k: 0 }); } for (const t of Object.values(troops)) t.flush(); };
+window.view = (yaw, pitch, d, y = 1, x = 0, z = 0) => { const a = yaw * Math.PI / 180, p = pitch * Math.PI / 180; cam.position.set(x + Math.sin(a) * Math.cos(p) * d, y + Math.sin(p) * d, z + Math.cos(a) * Math.cos(p) * d); cam.lookAt(x, y, z); r.render(s, cam); };
+window.ready = true;
+</script>
