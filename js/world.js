@@ -72,6 +72,9 @@ const MARK = {
 };
 const FACE = { ready: new T.Color('#2673e8'), treat: new T.Color('#f2f5f6'), alone: new T.Color('#d5251e'), leave: new T.Color('#c77700') };
 
+const YAW = 0.5;                          // 視角範圍（弧度）
+const PITCH = { wide: [0.524, 1.309], tall: [0.733, 1.309] };     // 俯角 30 至 75 度；直式從 42 度起，再低地墊會縮得太小
+
 export class World {
   static async create(canvas, onProgress) {
     progress.on = onProgress;
@@ -113,7 +116,9 @@ export class World {
     this.scene.fog = new T.Fog('#b9d4e2', 40, 200);
     this.camera = new T.PerspectiveCamera(28, 1, 1, 420);
     this.insets = { top: 0, bottom: 0, left: 0, right: 0 };
-    this.yaw = this.yawGoal = 0;
+    this.yaw = this.yawGoal = 0;            // 左右旋轉
+    this.tilt = this.tiltGoal = 0;          // 俯仰：相對於預設俯角的增減
+    this.basePitch = 0.86;
     this.time = 0;
     this.menuMode = true;
     this.fleetMax = 10;
@@ -902,6 +907,15 @@ export class World {
 
   setInsets(i) { this.insets = i; this._fitted = false; }
 
+  // 玩家調整視角：左右各約 29 度，俯角範圍依版面而定
+  orbit(yaw, tilt) {
+    this.yawGoal = Math.max(-YAW, Math.min(YAW, yaw));
+    const [lo, hi] = PITCH[this.layoutName];
+    this.tiltGoal = Math.max(lo, Math.min(hi, this.basePitch + tilt)) - this.basePitch;
+  }
+
+  get turned() { return Math.abs(this.yawGoal) > 0.03 || Math.abs(this.tiltGoal) > 0.03; }
+
   _place(dist, yaw, pitch, target) {
     const cp = Math.cos(pitch);
     this.camera.position.set(target.x + Math.sin(yaw) * cp * dist, target.y + Math.sin(pitch) * dist, target.z + Math.cos(yaw) * cp * dist);
@@ -923,34 +937,48 @@ export class World {
     const target = V(0, 0, (L.far + nearZ) / 2);
     // 畫面越扁，鏡頭壓得越低，場景才不會縮得太小
     const flat = (this.w - left - right) / Math.max(1, this.h - top - bottom);
-    this.pitch = L.pitch - Math.max(0, Math.min(0.26, (flat - 2) * 0.2));
-    let lo = 12;
-    let hi = 160;
-    const measure = (d) => {
+    this.basePitch = L.pitch - Math.max(0, Math.min(0.26, (flat - 2) * 0.2));
+    const [low, high] = PITCH[this.layoutName];
+    this.pitch = Math.max(low, Math.min(high, this.basePitch + this.tilt));
+    const q = V();
+    const measure = (d, set = pts, yaw = 0) => {
       this.camera.updateProjectionMatrix();
-      this._place(d, 0, this.pitch, target);
+      this._place(d, yaw, this.pitch, target);
       const b = { x0: 9, x1: -9, y0: 9, y1: -9 };
-      for (const p of pts) {
-        const q = p.clone().project(this.camera);
+      for (const p of set) {
+        q.copy(p).project(this.camera);
         b.x0 = Math.min(b.x0, q.x); b.x1 = Math.max(b.x1, q.x);
         b.y0 = Math.min(b.y0, q.y); b.y1 = Math.max(b.y1, q.y);
       }
       return b;
     };
-    for (let i = 0; i < 26; i++) {
-      const mid = (lo + hi) / 2;
-      const b = measure(mid);
-      if (b.x1 - b.x0 > (safe.x1 - safe.x0) * 0.985 || b.y1 - b.y0 > (safe.y1 - safe.y0) * 0.985) lo = mid; else hi = mid;
-    }
-    const box = measure(hi);
+    const nearest = (set, yaw) => {
+      let lo = 12;
+      let hi = 160;
+      for (let i = 0; i < 22; i++) {
+        const mid = (lo + hi) / 2;
+        const b = measure(mid, set, yaw);
+        if (b.x1 - b.x0 > (safe.x1 - safe.x0) * 0.985 || b.y1 - b.y0 > (safe.y1 - safe.y0) * 0.985) lo = mid; else hi = mid;
+      }
+      return hi;
+    };
+    let dist = nearest(pts, 0);
+    const box = measure(dist);
     // 左右有餘裕時，把畫面往事故現場一側偏移
     const spare = Math.max(0, (safe.x1 - safe.x0) - (box.x1 - box.x0));
     const bias = L.lean ? Math.min(spare * 0.36, 0.2) : 0;
-    this.fit = {
-      dist: hi, target,
-      sx: (safe.x0 + safe.x1) / 2 - (box.x0 + box.x1) / 2 + bias,
-      sy: (safe.y0 + safe.y1) / 2 - (box.y0 + box.y1) / 2,
-    };
+    let sx = (safe.x0 + safe.x1) / 2 - (box.x0 + box.x1) / 2 + bias;
+    let sy = (safe.y0 + safe.y1) / 2 - (box.y0 + box.y1) / 2;
+    // 轉動後地墊的角落會往外伸：必要時略為拉遠、平移，四塊地墊才不會被切掉
+    if (Math.abs(this.yaw) > 1e-3) {
+      const mats = [];
+      for (const m of Object.values(L.mats)) for (const i of [-1, 1]) for (const j of [-1, 1]) mats.push(V(m.x + i * m.w / 2, 0, m.z + j * m.d / 2));
+      dist = Math.max(dist, nearest(mats, this.yaw));
+      const b = measure(dist, mats, this.yaw);
+      sx = Math.max(safe.x0 - b.x0, Math.min(safe.x1 - b.x1, sx));
+      sy = Math.max(safe.y0 - b.y0, Math.min(safe.y1 - b.y1, sy));
+    }
+    this.fit = { dist, target, sx, sy };
     this._fitted = true;
   }
 
@@ -963,12 +991,18 @@ export class World {
       this.camera.updateMatrixWorld();
       return;
     }
+    // 視角改變時重新取景，地墊與停車格才會一直留在可視範圍內
+    if (Math.abs(this.tiltGoal - this.tilt) > 1e-4 || Math.abs(this.yawGoal - this.yaw) > 1e-4) {
+      const k = 1 - Math.exp(-dt * 7);
+      this.tilt += (this.tiltGoal - this.tilt) * k;
+      this.yaw += (this.yawGoal - this.yaw) * k;
+      this._fitted = false;
+    }
     if (!this._fitted) this._fit();
     const f = this.fit;
     const want = this.menuMode ? 1 : 0;
     this.menuK = this.menuK === undefined ? want : this.menuK + (want - this.menuK) * (1 - Math.exp(-dt * 2.2));
     const m = ease(this.menuK);
-    this.yaw += (this.yawGoal - this.yaw) * (1 - Math.exp(-dt * 7));
     const M = this.L.menu;
     const sway = Math.sin(this.time * 0.09) * 0.16;
     const yaw = this.yaw * (1 - m) + (M.yaw + sway) * m;

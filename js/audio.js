@@ -1,7 +1,10 @@
-// 音效以 Web Audio 即時合成；配樂是三條等長、同步循環的音軌，依現場能量疊加。
-// 兩者都必須在使用者點擊後才啟動。
-const LAYERS = ['base', 'drive', 'alarm'];      // 底層、推進、警戒
-const LOOP = [0.25, 30.25];                     // 音檔頭尾各多錄 0.25 秒，循環點落在中段才不會有接縫
+// 音效以 Web Audio 即時合成；配樂為音檔。瀏覽器規定要等使用者點過畫面才能發聲。
+// 每套配樂由數條等長、同步循環的音軌組成；遊戲中的三條（底層、推進、警戒）依現場能量疊加。
+// 音檔頭尾各多錄 0.25 秒，循環點落在中段才不會有接縫。
+const SETS = {
+  theme: { files: ['theme'], loop: [0.25, 60.25] },                       // 片頭、主選單、說明頁
+  play: { files: ['base', 'drive', 'alarm'], loop: [0.25, 30.25] },       // 遊戲中
+};
 const MUSIC = 0.95;                             // 配樂相對音效的音量
 
 class Audio {
@@ -9,8 +12,9 @@ class Audio {
     this.ctx = null;
     this.on = true;
     this.musicOn = true;
-    this.layers = null;       // 播放中的音軌
-    this.want = false;        // 是否應該播放（音檔可能還在下載）
+    this.bufs = {};
+    this.now = null;          // 播放中的配樂：{ name, layers }
+    this.want = null;         // 應該播放哪一套（音檔可能還在下載）
     this.mix = [1, 0, 0];
     try {
       this.on = localStorage.getItem('mci3d_sound') !== 'off';
@@ -33,7 +37,7 @@ class Audio {
       this.bed.gain.value = 0;
       this.dip = this.ctx.createGain();                 // 重要音效響起時讓路
       this.soft.connect(this.bed).connect(this.dip).connect(this.out);
-      this.load();
+      this.load('theme').then(() => this.load('play'));
     }
     this.wake();
   }
@@ -43,17 +47,20 @@ class Audio {
 
   // ---------------------------------------------------------------- 配樂
   // 下載失敗時照常遊玩，只是沒有配樂
-  async load() {
+  async load(name) {
     try {
-      this.bufs = await Promise.all(LAYERS.map(async (k) => {
+      this.bufs[name] = await Promise.all(SETS[name].files.map(async (k) => {
         const res = await fetch(new URL(`../assets/music_${k}.mp3`, import.meta.url));
         if (!res.ok) throw new Error(`music ${res.status}`);
         const raw = await res.arrayBuffer();
         return new Promise((ok, no) => { this.ctx.decodeAudioData(raw, ok, no); });
       }));
-      if (this.want) this.music(true);
+      if (this.want === name) this.music(name);
     } catch (err) { console.warn('配樂未載入', err); }
   }
+
+  // 還不能發聲時（使用者尚未點過畫面）為 true；自行關掉聲音的人不算
+  get waiting() { return !!this.ctx && this.on && this.musicOn && this.ctx.state !== 'running'; }
 
   ramp(param, v, tau) {
     const t = this.ctx.currentTime;
@@ -62,31 +69,39 @@ class Audio {
     param.setTargetAtTime(v, t, tau);
   }
 
-  // 開始或結束配樂；restart 時從頭播放
-  music(play, restart = false) {
-    this.want = play;
-    if (!this.ctx || !this.bufs) return;
-    if ((!play || restart) && this.layers) {
-      const old = this.layers;
-      this.layers = null;
+  // 播放指定的配樂，null 為停止；restart 時從頭播放
+  music(name, restart = false) {
+    this.want = name;
+    if (!this.ctx) return;
+    if (this.now && (this.now.name !== name || restart)) {
+      const same = this.now.name === name;
       const t = this.ctx.currentTime;
-      for (const l of old) { this.ramp(l.g.gain, 0, play ? 0.06 : 0.5); l.s.stop(t + (play ? 0.4 : 3)); }
+      for (const l of this.now.layers) { this.ramp(l.g.gain, 0, same ? 0.06 : name ? 0.3 : 0.5); l.s.stop(t + (same ? 0.4 : 3)); }
+      this.now = null;
     }
-    if (!play || this.layers) return;
+    if (!name || this.now || !this.bufs[name]) return;
     const at = this.ctx.currentTime + 0.06;
-    this.layers = this.bufs.map((buf, i) => {
+    const { loop } = SETS[name];
+    this.now = { name, layers: this.bufs[name].map((buf, i) => {
       const s = this.ctx.createBufferSource();
       const g = this.ctx.createGain();
       s.buffer = buf;
       s.loop = true;
-      [s.loopStart, s.loopEnd] = LOOP;
-      g.gain.value = 0;
+      [s.loopStart, s.loopEnd] = loop;
+      const to = name === 'play' ? this.mix[i] : 1;
+      g.gain.value = name === 'play' ? 0 : to;          // 片頭第一拍就是重擊，不淡入
       s.connect(g).connect(this.soft);
-      s.start(at, LOOP[0]);
-      this.ramp(g.gain, this.mix[i], 0.25);
+      s.start(at, loop[0]);
+      if (name === 'play') this.ramp(g.gain, to, 0.25);
       return { s, g };
-    });
+    }) };
     this.hush(false);
+  }
+
+  // 調整遊戲配樂各層的音量
+  blend(to, tau) {
+    this.mix = to;
+    if (this.now?.name === 'play') this.now.layers.forEach((l, i) => this.ramp(l.g.gain, to[i], tau));
   }
 
   // 緊張程度 0 至 1：0.5 以前逐步加入鼓組，之後加入高音弦樂與銅管。
@@ -96,11 +111,10 @@ class Audio {
     const to = [1, 0.6 + 0.4 * ease(0.1, 0.55), ease(0.5, 0.9)];
     if (to.every((v, i) => Math.abs(v - this.mix[i]) < 0.02)) return;
     const up = to[1] + to[2] > this.mix[1] + this.mix[2];
-    this.mix = to;
-    if (this.layers) this.layers.forEach((l, i) => this.ramp(l.g.gain, to[i], up ? 0.5 : 1.6));
+    this.blend(to, up ? 0.5 : 1.6);
   }
 
-  calm() { this.mix = [0.8, 0, 0]; if (this.layers) this.layers.forEach((l, i) => this.ramp(l.g.gain, this.mix[i], 0.4)); }
+  calm() { this.blend([0.8, 0, 0], 0.4); }
 
   hush(v) {
     if (!this.ctx) return;

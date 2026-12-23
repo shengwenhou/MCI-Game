@@ -27,8 +27,10 @@
   <!-- 載入中／無法執行 -->
   <div id="loading" class="center-note" role="status"><p>現場架設中</p><div class="load-track"><i id="load-bar"></i></div></div>
 
-  <!-- 主選單 -->
+  <!-- 片頭與主選單：片頭只顯示標題，點一下後選單才進場 -->
   <main id="menu" class="screen">
+    <button type="button" id="btn-enter"><b>點一下開始</b><small>有音樂，進入後可從右上角關閉</small></button>
+    <button type="button" id="menu-mute" data-mute title="聲音（M）"></button>
     <div class="menu-copy">
       <h1>大量傷患<br>後送訓練</h1>
       <p>你是後送官。救護車停在現場時，車上的救護員就在地墊上照顧傷患；車一開走，運能和人力一起離開。</p>
@@ -67,6 +69,7 @@
       <div class="actions">
         <button type="button" class="btn primary" id="btn-go">開始後送</button>
         <button type="button" class="btn" data-home>回主選單</button>
+        <p class="fine hint">拖曳畫面可調整視角：左右轉動，上下改變俯角</p>
       </div>
     </div>
   </section>
@@ -85,12 +88,13 @@
         <em id="care-state">充裕</em>
       </div>
       <div class="tools">
-        <button type="button" id="btn-mute" aria-label="關閉音效" title="音效（M）"></button>
+        <button type="button" id="btn-mute" data-mute aria-label="關閉聲音" title="聲音（M）"></button>
         <button type="button" id="btn-pause" aria-label="暫停" title="暫停（P）"></button>
       </div>
     </header>
     <div id="radio" role="status" aria-live="polite"></div>
     <div id="toasts" role="status" aria-live="polite"></div>
+    <button type="button" id="btn-view" title="回正視角（R）" aria-label="回正視角" hidden></button>
 
     <div id="dock">
       <div id="card" hidden>

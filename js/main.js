@@ -13,6 +13,7 @@ const CAR = '<svg viewBox="0 0 36 22" aria-hidden="true"><path d="M1.5 5.2A1.7 1
 const ICON = {
   pause: '<svg viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>',
   on: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor" stroke-linejoin="round"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.6a8 8 0 0 1 0 10.8"/></svg>',
+  view: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.3 3.8v3.9h3.9"/></svg>',
   off: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor" stroke-linejoin="round"/><path d="m16 9.5 5 5m0-5-5 5"/></svg>',
 };
 
@@ -30,13 +31,13 @@ let countT = 0;
 // ---------------------------------------------------------------- 畫面切換
 function show(name) {
   document.body.dataset.screen = name;
-  const el = { brief: $('btn-go'), debrief: $('debrief-body') }[name];
+  const el = { title: $('btn-enter'), brief: $('btn-go'), debrief: $('debrief-body') }[name];
   if (name === 'debrief') $('debrief').scrollTop = 0;
   if (el && el.focus) el.focus({ preventScroll: true });
 }
 
 function goMenu() {
-  audio.music(false);
+  audio.music('theme');
   mode = 'menu';
   paused = false;
   $('pause').hidden = true;
@@ -88,8 +89,7 @@ function openBrief(key) {
   mode = 'brief';
   $('brief-title').textContent = `${level.name}：${level.theme}`;
   $('brief-text').textContent = level.brief;
-  audio.calm();
-  audio.music(true);
+  audio.music('theme');
   show('brief');
 }
 
@@ -97,13 +97,13 @@ function openBrief(key) {
 function startGame(seed) {
   audio.init();
   audio.calm();
-  audio.music(true, true);
+  audio.music('play', true);
   demo = null;
   result = null;
   sim = new Sim(level, seed ?? Math.floor(Math.random() * 1e9));
   world.bind(sim, level);
   world.menuMode = false;
-  world.yawGoal = 0;
+  resetView();
   $('radio').innerHTML = '';
   $('toasts').innerHTML = '';
   select(null);
@@ -146,7 +146,7 @@ function wire(s) {
 function finish() {
   mode = 'done';
   select(null);
-  audio.music(false);
+  audio.music(null);
   audio.end();
   result = score(sim);
   record = saveRecord(sim, result, level);
@@ -245,6 +245,10 @@ function act() {
     select(null);
   } else dispatch();
 }
+
+// 視角偏離預設時才出現「回正」按鈕
+function showView() { $('btn-view').hidden = !world.turned; }
+function resetView() { world.orbit(0, 0); showView(); }
 
 function setPaused(v) {
   if (mode !== 'play' && mode !== 'count') return;
@@ -402,17 +406,21 @@ function bindInput() {
   $('btn-act').onclick = act;
   $('btn-alt').onclick = dispatch;
   $('btn-pause').innerHTML = ICON.pause;
+  $('btn-view').innerHTML = `${ICON.view}回正`;
+  $('btn-view').onclick = resetView;
   $('btn-pause').onclick = () => setPaused(true);
   $('btn-resume').onclick = () => setPaused(false);
   const mute = () => {
-    $('btn-mute').innerHTML = audio.on ? ICON.on : ICON.off;
-    $('btn-mute').setAttribute('aria-label', audio.on ? '關閉音效' : '開啟音效');
+    for (const b of document.querySelectorAll('[data-mute]')) {
+      b.innerHTML = audio.on ? ICON.on : ICON.off;
+      b.setAttribute('aria-label', audio.on ? '關閉聲音' : '開啟聲音');
+    }
   };
   mute();
   const tune = () => { $('btn-music').textContent = `配樂：${audio.musicOn ? '開' : '關'}`; };
   tune();
   $('btn-music').onclick = () => { audio.toggleMusic(paused); tune(); };
-  $('btn-mute').onclick = () => { audio.toggle(); mute(); };
+  for (const b of document.querySelectorAll('[data-mute]')) b.onclick = () => { audio.toggle(); mute(); };
   $('btn-records').onclick = () => {
     const list = loadRecords();
     $('records-list').innerHTML = list.length ? list.map((r, i) => `<div class="rec"><div><b>${r.levelName} ${r.grade}（${r.total} 分）</b><br><span class="fine">${recordDay(r)}，${r.title}</span></div>
@@ -420,17 +428,22 @@ function bindInput() {
     show('records');
   };
 
-  // 點選傷患；拖曳則小幅轉動視角
+  // 點選傷患；左右拖曳轉動視角，上下拖曳調整俯角
   const cv = $('stage');
   let down = null;
-  cv.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, yaw: world.yawGoal, drag: false }; });
+  cv.addEventListener('pointerdown', (e) => { if (e.isPrimary) down = { x: e.clientX, y: e.clientY, drag: false }; });
   addEventListener('pointermove', (e) => {
-    if (!down || (mode !== 'play' && mode !== 'count')) return;
-    const dx = e.clientX - down.x;
-    if (Math.abs(dx) > 14) down.drag = true;
-    if (down.drag) world.yawGoal = Math.max(-0.5, Math.min(0.5, down.yaw - dx * 0.0022));
+    if (!down || !e.isPrimary || (mode !== 'play' && mode !== 'count')) return;
+    if (!down.drag) {
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 14) return;
+      down = { x: e.clientX, y: e.clientY, drag: true, yaw: world.yawGoal, tilt: world.tiltGoal };     // 從這裡起算，畫面才不會跳一下
+    }
+    world.orbit(down.yaw - (e.clientX - down.x) * 0.0022, down.tilt + (e.clientY - down.y) * 0.003);
+    showView();
   });
+  addEventListener('pointercancel', () => { down = null; });
   addEventListener('pointerup', (e) => {
+    if (!e.isPrimary) return;
     if (down && !down.drag && e.target === cv && mode === 'play' && !paused) {
       const id = world.pick(e.clientX, e.clientY);
       if (id !== null && id !== selected) audio.select();
@@ -445,6 +458,7 @@ function bindInput() {
     if (mode !== 'play') return;
     if (e.key === 'p' || e.key === 'P') setPaused(!paused);
     if (paused) return;
+    if (e.key === 'r' || e.key === 'R') resetView();
     const i = ['1', '2', '3', '4'].indexOf(e.key);
     if (i >= 0) pickNext(SEVS[i]);
     if (e.key === 'Escape') select(null);
@@ -461,7 +475,7 @@ function bindInput() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { if (mode === 'play') setPaused(true); audio.sleep(); } else audio.wake();
   });
-  addEventListener('pointerdown', () => audio.wake());       // iPhone 接完電話後要再碰一下畫面才能恢復聲音
+  for (const k of ['pointerdown', 'click', 'keydown']) addEventListener(k, () => audio.wake(), true);       // iPhone 接完電話後也要再碰一下畫面才能恢復聲音
 }
 
 // ---------------------------------------------------------------- 主迴圈
@@ -497,6 +511,7 @@ function frame(now) {
 }
 
 (async function boot() {
+  audio.init();             // 先下載片頭音樂；真正發聲要等使用者點過畫面
   try {
     const { STAGE_TEXT } = await import('./stage.js');
     const { World } = await import('./world.js');
@@ -517,7 +532,10 @@ function frame(now) {
   }
   bindInput();
   goMenu();
-  if (LEVELS[query.get('level')]) openBrief(query.get('level'));
+  const enter = () => { if (LEVELS[query.get('level')]) openBrief(query.get('level')); else show('menu'); };
+  // 瀏覽器在第一次點擊前不能出聲，所以先停在片頭，點了之後音樂與選單一起進場
+  $('btn-enter').onclick = () => { audio.init(); audio.music('theme', true); enter(); };
+  if (audio.waiting) show('title'); else enter();
   if (query.has('debug')) {
     window.__mci = {
       get sim() { return sim; }, get world() { return world; }, get mode() { return mode; },

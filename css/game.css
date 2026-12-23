@@ -58,7 +58,7 @@ body[data-screen="loading"] .center-note { display: grid; }
 .link { background: none; border: 0; padding: 10px 0; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
 
 /* ---------- 主選單 ---------- */
-body[data-screen="menu"] #menu {
+body[data-screen="menu"] #menu, body[data-screen="title"] #menu {
   display: flex; flex-direction: column; gap: clamp(14px, 2.6vh, 26px); color: #fff; overflow: auto;
   padding: clamp(26px, 7vh, 76px) clamp(20px, 4.6vw, 72px) max(18px, env(safe-area-inset-bottom));
   background: linear-gradient(90deg, rgb(10 15 21 / .86), rgb(10 15 21 / .74) 26%, rgb(10 15 21 / .34) 42%, rgb(10 15 21 / 0) 60%);
@@ -80,6 +80,18 @@ body[data-screen="menu"] #menu {
 .level .cars svg { width: 29px; height: 18px; }
 .level small { grid-column: 1 / -1; color: var(--on-2); font-size: .88rem; line-height: 1.5; }
 .menu-links { display: flex; gap: 24px; margin-top: auto; }
+#menu-mute { position: absolute; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: 48px; height: 48px; border: 0; border-radius: 50%; background: var(--panel); color: #fff; display: grid; place-items: center; }
+#menu-mute:hover { background: rgb(44 58 70 / .96); } #menu-mute svg { width: 24px; height: 24px; }
+
+/* 片頭：只留標題，整個畫面都可以點 */
+#btn-enter { display: none; }
+body[data-screen="title"] #btn-enter { position: fixed; inset: 0; z-index: 2; border: 0; background: linear-gradient(0deg, rgb(10 15 21 / .82), rgb(10 15 21 / 0) 38%); color: #fff; display: grid; align-content: end; justify-items: center; gap: 12px; padding: 0 20px max(7vh, 26px); }
+#btn-enter b { font-size: 1.35rem; font-weight: 900; letter-spacing: .08em; padding: 13px 38px 14px; border-radius: 999px; background: var(--marker); box-shadow: 0 0 0 0 rgb(255 255 255 / .5); animation: breathe 2.2s ease-out infinite; }
+#btn-enter small { font-size: .92rem; color: #e3e9ec; }
+#btn-enter:focus-visible { outline: 0; } #btn-enter:focus-visible b { text-decoration: underline; text-underline-offset: 8px; }
+@keyframes breathe { 70%, 100% { box-shadow: 0 0 0 18px rgb(255 255 255 / 0); } }
+.menu-copy p, .levels, .menu-links, #menu-mute { transition: opacity .7s ease-out .1s, translate .7s cubic-bezier(.2, .7, .2, 1) .1s; }
+body[data-screen="title"] :is(.menu-copy p, .levels, .menu-links, #menu-mute) { opacity: 0; translate: 0 18px; visibility: hidden; }
 
 /* ---------- 紙板式面板 ---------- */
 .sheet-wrap { background: rgb(12 20 28 / .5); overflow: auto; padding: 20px 14px; -webkit-overflow-scrolling: touch; }
@@ -90,6 +102,7 @@ body[data-screen="brief"] #brief, body[data-screen="debrief"] #debrief, body[dat
 .sheet h2 { font-size: 1.6rem; font-weight: 900; }
 .lead { font-size: 1.08rem; margin-top: 6px; }
 .fine { color: var(--ink-2); font-size: .9rem; }
+.actions .hint { margin: 0; align-self: center; }
 .rules { margin: 20px 0 24px; border-top: 1.5px solid var(--rule); }
 .rules div { display: grid; grid-template-columns: 10.5em 1fr; gap: 4px 16px; padding: 11px 0; border-bottom: 1.5px solid var(--rule); }
 .rules dt { font-weight: 900; }
@@ -152,6 +165,9 @@ body[data-screen="play"] #hud { display: block; pointer-events: none; }
 
 /* 提示靠左下，不壓在救護車上 */
 #toasts { position: absolute; left: max(10px, calc(50% - 490px)); bottom: var(--dock-h, 110px); display: grid; justify-items: start; width: min(720px, calc(100% - 20px)); }
+/* 回正視角：只在視角被轉動後出現，位置避開頂列、提示與地墊 */
+#btn-view { position: absolute; right: max(10px, env(safe-area-inset-right)); bottom: var(--dock-h, 110px); display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 16px 0 12px; border: 0; border-radius: 999px; background: var(--panel); color: inherit; font: inherit; font-weight: 700; font-size: .95rem; box-shadow: var(--shadow); cursor: pointer; animation: rise .22s ease-out; }
+#btn-view[hidden] { display: none; } #btn-view:hover { background: rgb(44 58 70 / .96); } #btn-view svg { width: 20px; height: 20px; }
 .toast { background: var(--panel); border-radius: 999px; padding: 6px 18px 6px 14px; font-weight: 700; font-size: .95rem; box-shadow: var(--shadow); animation: rise .22s ease-out; display: flex; align-items: center; gap: 9px; }
 .toast::before { content: ""; flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--on-2); }
 .toast.good::before { background: #46c46e; } .toast.warn::before { background: #f3bd33; } .toast.bad::before { background: #ff5a4c; }
@@ -240,7 +256,7 @@ details summary { cursor: pointer; font-weight: 700; padding: 12px 0 4px; }
 
 @media (max-width: 760px) {
   body { font-size: 15px; }
-  body[data-screen="menu"] #menu {
+  body[data-screen="menu"] #menu, body[data-screen="title"] #menu {
     padding-top: max(26px, env(safe-area-inset-top)); gap: 12px;
     background: linear-gradient(180deg, rgb(10 15 21 / .84), rgb(10 15 21 / .52) 24%, rgb(10 15 21 / 0) 42%, rgb(10 15 21 / .1) 58%, rgb(10 15 21 / .72));
   }
@@ -269,6 +285,7 @@ details summary { cursor: pointer; font-weight: 700; padding: 12px 0 4px; }
   #care em { grid-column: 3; font-size: .84rem; }
   #radio { left: 6px; justify-items: stretch; top: calc(var(--top-h, 84px) + 8px); width: calc(100% - 12px); }
   #toasts { left: 10px; right: 10px; justify-items: center; width: auto; }
+  #btn-view { bottom: calc(var(--dock-h, 110px) + 48px); }
   .call { padding: 7px 12px 9px; font-size: .9rem; line-height: 1.5; }
   .toast { font-size: .84rem; padding: 5px 13px 5px 11px; line-height: 1.45; border-radius: 12px; }
   #dock { grid-template-columns: 1fr; width: calc(100% - 12px); bottom: max(6px, env(safe-area-inset-bottom)); border-radius: 10px; }
@@ -290,7 +307,7 @@ details summary { cursor: pointer; font-weight: 700; padding: 12px 0 4px; }
 /* 手機橫式：壓縮高度 */
 @media (max-height: 480px) and (min-width: 560px) {
   body { font-size: 14px; }
-  body[data-screen="menu"] #menu { padding-top: 14px; gap: 8px; }
+  body[data-screen="menu"] #menu, body[data-screen="title"] #menu { padding-top: 14px; gap: 8px; }
   .menu-copy h1 { font-size: 1.7rem; } .menu-copy h1 br { display: none; }
   .menu-copy p { margin-top: 4px; font-size: .88rem; line-height: 1.55; }
   .levels { gap: 6px; } .level { padding: 6px 14px; } .level h3 { font-size: 1.15rem; } .level .cars { display: none; } .level small { font-size: .8rem; }
