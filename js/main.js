@@ -36,6 +36,7 @@ function show(name) {
 }
 
 function goMenu() {
+  audio.music(false);
   mode = 'menu';
   paused = false;
   $('pause').hidden = true;
@@ -87,12 +88,16 @@ function openBrief(key) {
   mode = 'brief';
   $('brief-title').textContent = `${level.name}：${level.theme}`;
   $('brief-text').textContent = level.brief;
+  audio.calm();
+  audio.music(true);
   show('brief');
 }
 
 // ---------------------------------------------------------------- 一局
 function startGame(seed) {
   audio.init();
+  audio.calm();
+  audio.music(true, true);
   demo = null;
   result = null;
   sim = new Sim(level, seed ?? Math.floor(Math.random() * 1e9));
@@ -141,6 +146,7 @@ function wire(s) {
 function finish() {
   mode = 'done';
   select(null);
+  audio.music(false);
   audio.end();
   result = score(sim);
   record = saveRecord(sim, result, level);
@@ -244,7 +250,16 @@ function setPaused(v) {
   if (mode !== 'play' && mode !== 'count') return;
   paused = v;
   $('pause').hidden = !v;
+  audio.hush(v);
   if (v) $('btn-resume').focus();
+}
+
+// 配樂的緊張程度：隨時間緩升，再看缺多少照顧人手、等不到車的紅黃傷患，以及最後 30 秒
+function tension() {
+  const gap = sim.demand - sim.staffOnScene;
+  const stuck = ['red', 'yellow'].reduce((n, v) => n + sim.onMat(v).filter((p) => sim.isReady(p)).length, 0) - sim.parked.length;
+  const x = Math.max(0.1 + 0.35 * sim.t / DURATION, sim.demand ? 0.5 + 0.1 * gap : 0, stuck > 0 ? 0.45 + 0.13 * stuck : 0, DURATION - sim.t < 30 ? 0.85 : 0);
+  return Math.max(0, Math.min(1, x));
 }
 
 // ---------------------------------------------------------------- 介面更新
@@ -394,6 +409,9 @@ function bindInput() {
     $('btn-mute').setAttribute('aria-label', audio.on ? '關閉音效' : '開啟音效');
   };
   mute();
+  const tune = () => { $('btn-music').textContent = `配樂：${audio.musicOn ? '開' : '關'}`; };
+  tune();
+  $('btn-music').onclick = () => { audio.toggleMusic(paused); tune(); };
   $('btn-mute').onclick = () => { audio.toggle(); mute(); };
   $('btn-records').onclick = () => {
     const list = loadRecords();
@@ -440,7 +458,10 @@ function bindInput() {
     if (sim) measureInsets();
     if (mode === 'done' && $('plot')) drawPlot($('plot'), sim);
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') setPaused(true); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (mode === 'play') setPaused(true); audio.sleep(); } else audio.wake();
+  });
+  addEventListener('pointerdown', () => audio.wake());       // iPhone 接完電話後要再碰一下畫面才能恢復聲音
 }
 
 // ---------------------------------------------------------------- 主迴圈
@@ -461,7 +482,7 @@ function advance(dt) {
     sim.update(dt);
     tickRadio();
     hudT -= dt;
-    if (hudT <= 0 && sim) { hudT = 0.1; drawHud(); }
+    if (hudT <= 0 && sim) { hudT = 0.1; drawHud(); audio.tension(tension()); }
   } else if (demo) stepDemo(dt);
 }
 
