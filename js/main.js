@@ -3,6 +3,7 @@ import { LEVELS, DURATION } from './levels.js';
 import { Sim } from './sim.js';
 import { score } from './scoring.js';
 import { audio } from './audio.js';
+import { bindNotice, gameEnded, gameStarted } from './collect.js';
 import { renderDebrief, drawPlot, saveRecord, loadRecords, downloadRecord, recordDay, mmss, SEV } from './debrief.js';
 
 const $ = (id) => document.getElementById(id);
@@ -101,6 +102,7 @@ function startGame(seed) {
   demo = null;
   result = null;
   sim = new Sim(level, seed ?? Math.floor(Math.random() * 1e9));
+  gameStarted(level);
   world.bind(sim, level);
   world.menuMode = false;
   resetView();
@@ -157,6 +159,7 @@ function finish() {
   audio.end();
   result = score(sim);
   record = saveRecord(sim, result, level);
+  gameEnded(level, result);
   setTimeout(() => {
     if (mode !== 'done') return;
     show('debrief');
@@ -412,6 +415,7 @@ function measureInsets() {
 
 // ---------------------------------------------------------------- 事件
 function bindInput() {
+  bindNotice();
   new ResizeObserver(measureInsets).observe($('dock'));      // 傷情卡文字換行時，提示跟著往上移
   document.addEventListener('click', (e) => {
     const t = e.target.closest('button');

@@ -1,6 +1,7 @@
 // 三級難度與共用常數。難度的差別不在操作速度，而在「車輛資源」：
 // 簡單＝車多（該放手送輕傷）、中等＝車況多變（要一直重新評估）、困難＝車少（輕傷要壓後）。
 
+export const RULES = 'v2026.12.23'; // 規則版本：改動參數、規則或評分時一併更新，成績統計才不會混在一起
 export const DURATION = 270;        // 一局 4 分 30 秒，加上簡報與檢討約 5 分鐘
 export const RESERVE = 2;           // 送輕傷時，現場建議保留的車輛餘裕
 export const BASE_STAFF = 2;        // 不隨車離開的常駐救護員
@@ -33,7 +34,7 @@ export const TURN = {
 
 export const LEVELS = {
   easy: {
-    key: 'easy', name: '簡單', theme: '車輛充足', sky: 'day',
+    key: 'easy', name: '簡單', theme: '車輛充足，適合練習', sky: 'day',
     brief: '十台救護車陸續到場，運能充足。紅黃都送出之後，綠區的輕傷該怎麼辦？',
     fleet: 10, startCars: 4, carInterval: 5, cycle: 40, opening: 6,
     patients: { red: 6, yellow: 8, green: 25, black: 2 },

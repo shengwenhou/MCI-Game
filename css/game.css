@@ -103,6 +103,10 @@ body[data-screen="brief"] #brief, body[data-screen="debrief"] #debrief, body[dat
 .lead { font-size: 1.08rem; margin-top: 6px; }
 .fine { color: var(--ink-2); font-size: .9rem; }
 .actions .hint { margin: 0; align-self: center; }
+#brief-title { word-break: keep-all; }      /* 只在標點處換行 */
+.share { margin-top: 10px; }
+.share + .actions { margin-top: 10px; }
+.share .link { margin: -6px 0; padding: 6px 2px; font: inherit; font-weight: 700; color: var(--ink); }
 .rules { margin: 20px 0 24px; border-top: 1.5px solid var(--rule); }
 .rules div { display: grid; grid-template-columns: 10.5em 1fr; gap: 4px 16px; padding: 11px 0; border-bottom: 1.5px solid var(--rule); }
 .rules dt { font-weight: 900; }
