@@ -67,7 +67,7 @@ function stepDemo(dt) {
   if (s.t < demo.next || !s.parked.length) return undefined;
   const ready = (sev) => s.onMat(sev).find((p) => s.isReady(p));
   const p = ready('red') || ready('yellow') || (s.assessGreen() === 'good' ? ready('green') : null);
-  if (p) { s.dispatch(p.id); demo.next = s.t + 2.5; }
+  if (p) { s.dispatch(p.id, true); demo.next = s.t + 2.5; }
   return undefined;
 }
 
@@ -144,7 +144,7 @@ function wire(s) {
       audio.noCar();
       const d = cause[0];
       const c = d && s.cars[d.carId];
-      const back = c ? Math.ceil(c.timer + (c.state === 'loading' ? s.level.cycle : 0)) : 0;
+      const back = c ? Math.ceil(c.timer + (c.state === 'loading' ? s.tripTime(c.load.length - 1) : 0)) : 0;
       toast(`${SEV[p.sev]}色傷患可以送了，現場沒有車${d ? `。「${d.car}」正載著${d.sev === 'green' ? '輕傷' : '黑色'}，約 ${back} 秒後返回` : ''}`, 'bad nocar', 4600);
     })
     .on('end', finish);
@@ -226,7 +226,7 @@ function pickNext(sev) {
 
 const stock = (d) => `現場還有 ${d.carsLeft} 台車${d.soon ? `，${d.soon} 台即將到場` : ''}`;
 const PRAISE = {
-  good: (d) => (d.sev === 'green' ? [`時機適當，${stock(d)}`, 'good'] : [`${SEV[d.sev]}色送出`, 'good']),
+  good: (d) => (d.sev === 'green' ? [`時機適當，${d.n > 1 ? `${d.n} 名同車，` : ''}${stock(d)}`, 'good'] : [`${SEV[d.sev]}色${d.n > 1 ? '與 1 名綠色同車' : ''}送出`, 'good']),
   tight: (d) => [`偏緊：送走輕傷後，現場只剩 ${d.carsLeft} 台車`, 'warn'],
   early: (d) => [`過早：${d.urgent ? `還有 ${d.urgent} 名紅黃傷患，` : ''}現場只剩 ${d.carsLeft} 台車${sim.waveAlert ? '，第二波就要到了' : ''}`, 'bad'],
   late: () => ['紅色送出，但有車之後仍等了一段時間', 'warn'],
@@ -234,9 +234,10 @@ const PRAISE = {
   waste: () => ['黑色占用了一台救護車與兩名救護員', 'bad'],
 };
 
-function dispatch() {
+// share：綠色坐滿一車，或讓黃色多帶一名綠色
+function dispatch(share = false) {
   if (mode !== 'play' || paused || selected === null) return;
-  const res = sim.dispatch(selected);
+  const res = sim.dispatch(selected, share);
   if (!res.ok) { audio.error(); return; }
   const [text, tone] = PRAISE[res.verdict](res.rec);
   toast(text, tone);
@@ -293,7 +294,10 @@ function drawHud() {
   const order = (c) => (boarding(c) ? 1 : rank[c.state]);
   let seen = false;
   const moving = {};                // 已派車、畫面上還沒離開的傷患
-  for (const c of world.fleet.cars.values()) if (c.phase === 'parked' && c.patient && (c.busy || c.leaving)) moving[c.patient.sev] = (moving[c.patient.sev] || 0) + 1;
+  for (const c of world.fleet.cars.values()) if (c.phase === 'parked' && c.patient && (c.busy || c.leaving)) {
+    moving[c.patient.sev] = (moving[c.patient.sev] || 0) + 1;
+    if (c.riders.length) moving.green = (moving.green || 0) + c.riders.length;
+  }
   const line = sim.fleet.sort((a, b) => order(a) - order(b) || eta(a) - eta(b));
   // 直式或較窄的畫面放不下整排車時，同狀態的車合併成一格
   const few = (world.layoutName === 'tall' || innerWidth < 1021) && line.length > 6;
@@ -345,17 +349,20 @@ function drawCard() {
   const p = selected === null ? null : sim.patients.find((x) => x.id === selected);
   if (p && p.state !== 'mat') { selected = null; world.select(null); drawCard(); return; }
   if ($('card').hidden !== !p) { $('card').hidden = !p; $('card-empty').hidden = !!p; measureInsets(); }
-  if (!p) return;
+  if (!p) { world.mates = []; return; }
   const card = $('card');
   card.dataset.sev = p.sev;
   card.style.setProperty('--sev', `var(--${p.sev})`);
   put('card-sev', `${SEV[p.sev]}色`);
   put('card-note', p.note);
-  const car = sim.parked.sort((a, b) => a.slot - b.slot)[0];
+  const car = sim.nextCar;
   const after = sim.after();
   const btn = $('btn-act');
   const alt = $('btn-alt');
-  alt.hidden = p.sev !== 'black';
+  // 共乘按鈕：黃、綠一律顯示，不能用時只變灰，主按鈕才不會在點下去的瞬間移位
+  const riders = car && sim.isReady(p) ? sim.riders(p) : [];
+  world.mates = riders.map((q) => q.id);
+  alt.hidden = p.sev === 'red';
 
   if (p.sev === 'black') {
     html('card-after', '不占用後送能量，覆蓋後由警方接手。');
@@ -365,6 +372,10 @@ function drawCard() {
     alt.disabled = !car;
     return;
   }
+  const n = riders.length;
+  const late = n ? `晚 ${Math.round(sim.extraTime(n))} 秒回來` : !car || p.prep > 0 ? '同車後送' : p.sev === 'yellow' ? '現場沒有綠色' : '沒有其他綠色';
+  html('btn-alt', `${p.sev === 'yellow' ? '加 1 名綠色' : n ? `${n + 1} 名一起送` : '一起送'}<small>${late}</small>`);
+  alt.disabled = !n;
   let tail = `派車後，現場剩 <b>${after.cars}</b> 台車、<b>${after.staff}</b> 名救護員。`;
   if (p.sev === 'green' && car && level.key === 'easy') {
     tail += { good: '有餘裕，可以送。', tight: '會偏緊。', early: '現在送太早。' }[sim.assessGreen()];
@@ -413,7 +424,7 @@ function bindInput() {
   });
   $('btn-go').onclick = () => startGame();
   $('btn-act').onclick = act;
-  $('btn-alt').onclick = dispatch;
+  $('btn-alt').onclick = () => dispatch(true);
   $('btn-pause').innerHTML = ICON.pause;
   $('btn-view').innerHTML = `${ICON.view}回正`;
   $('btn-view').onclick = resetView;
@@ -471,6 +482,7 @@ function bindInput() {
     const i = ['1', '2', '3', '4'].indexOf(e.key);
     if (i >= 0) pickNext(SEVS[i]);
     if (e.key === 'Escape') select(null);
+    if ((e.key === 'g' || e.key === 'G') && selected !== null && !$('btn-alt').hidden) { if (!$('btn-alt').disabled) dispatch(true); else audio.error(); }
     if ((e.key === 'Enter' || e.key === ' ') && selected !== null && !document.activeElement.closest?.('#top')) {
       e.preventDefault();
       if (!$('btn-act').disabled) act(); else audio.error();
@@ -555,8 +567,8 @@ function frame(now) {
         while (mode !== 'done' && sim.t < to) {
           advance(0.05); world.update(0.05);
           if (policy && mode === 'play' && sim.t >= next && sim.parked.length) {
-            const p = policy(sim);
-            if (p) { select(p.id); dispatch(); next = sim.t + 2.2; }
+            const o = policy(sim);           // 回傳傷患，或 { p, share: true } 表示共乘
+            if (o) { select((o.p || o).id); dispatch(!!o.share); next = sim.t + 2.2; }
           }
         }
         drawHud(); world.render();

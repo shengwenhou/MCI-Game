@@ -22,8 +22,11 @@ export function score(sim) {
   const rescue = max ? 50 * (got / max) : 50;
 
   // ----- 2. 後送時機（30）-----
-  const early = D.filter((d) => d.sev === 'green' && d.verdict === 'early').length;
-  const tight = D.filter((d) => d.sev === 'green' && d.verdict === 'tight').length;
+  // 過早送出按人數計：一次送走 3 名就算 3 次。黃色順便帶走的綠色沒有多占一台車，不算過早
+  const green = (v) => D.filter((d) => d.sev === 'green' && d.verdict === v);
+  const heads = (list) => list.reduce((n, d) => n + d.n, 0);
+  const early = heads(green('early'));
+  const tight = green('tight').length;
   const order = D.filter((d) => d.verdict === 'order').length;
   const waste = D.filter((d) => d.sev === 'black').length;
   // 只追究「當下就看得出不該送」的派車；判斷正確但事後運氣不好，不扣分
@@ -75,6 +78,8 @@ export function score(sim) {
     parts: { rescue: Math.round(rescue), timing: Math.round(timing), scene: Math.round(scene) },
     facts: {
       early, tight, order, waste, blocked,
+      rushed: early + heads(green('tight')),                      // 沒有餘裕時送出的輕傷人數
+      shared: D.filter((d) => d.n > 1).length,                    // 共乘的車次
       worsened: count((p) => p.worsenedAt),
       raised: count((p) => p.raisedAt),
       spared: count((p) => p.luck.length),                        // 照顧下仍惡化，不扣分的人數

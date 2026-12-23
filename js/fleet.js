@@ -1,7 +1,7 @@
 // 救護車隊：進場、倒車入庫、推床接傷患、上車、離場。
 // 規則引擎只關心「幾秒後可用」；這裡以真實的行車與步行速度，把同一件事演出來。
 import T from './three.js';
-import { V, ease, angleLerp, hash, Rail } from './walk.js';
+import { V, ease, angleLerp, hash, Rail, Agent } from './walk.js';
 import { beat } from './stage.js';
 
 const S = 0.9;                              // 救護車縮放（讓停車格排得下）
@@ -119,8 +119,10 @@ export class Fleet {
 
   // 手機轉向時直接就定位，不演完未完成的動作
   _relayout(c) {
-    if (c.job && c.patient) c.patient.mode = 'gone';
+    if (c.job && c.patient) for (const e of [c.patient, ...c.riders]) e.mode = 'gone';
     c.job = null;
+    c.riders = [];
+    c.walkers = [];
     c.busy = false;
     c.patient = null;
     c.st = null;
@@ -143,7 +145,7 @@ export class Fleet {
   _car(car) {
     const c = {
       car, id: car.id, phase: 'none', busy: false, bay: null, legs: [], s: 0, v: 0, a: 0, x: 0, z: 0, h: 0, steer: 0, spin: hash(car.id) * 6,
-      pitch: 0, roll: 0, door: 0, wait: 0, bx: 0, rearZ: 0, rear: -1, st: null, job: null, patient: null, order: 0, ph: hash(car.id + 5), lit: 1, gear: 0,
+      pitch: 0, roll: 0, door: 0, wait: 0, bx: 0, rearZ: 0, rear: -1, st: null, job: null, patient: null, riders: [], walkers: [], call: false, clear: false, climb: null, order: 0, ph: hash(car.id + 5), lit: 1, gear: 0,
     };
     this.cars.set(car.id, c);
     if (car.state === 'parked') { c.bay = this._free(c); this._settle(c); }
@@ -243,9 +245,13 @@ export class Fleet {
   }
 
   // ------------------------------------------------------ 事件
-  dispatch(car, e) {
+  dispatch(car, e, riders = []) {
     const c = this.cars.get(car.id) || this._car(car);
     c.patient = e;
+    c.riders = riders;
+    c.call = c.clear = false;      // call：可以出發了；clear：車尾沒有擋住，可以上車
+    c.climb = null;                // 正在上車的人
+    c.walkers = riders.map((r, i) => { const g = this._rider(c, r, i); g.next(); return g; });
     c.busy = true;
     c.job = this._load(c, e);
   }
@@ -255,6 +261,12 @@ export class Fleet {
     if (!c) return;
     c.quit = true;
     if (c.phase === 'parked' && !c.job) { c.busy = true; c.job = this._pack(c); }
+  }
+
+  // 畫面上已經停妥、可以馬上接傷患
+  ready(id) {
+    const c = this.cars.get(id);
+    return !!c && c.phase === 'parked' && !c.busy && !c.leaving;
   }
 
   // 已派出但車還沒駛離
@@ -283,6 +295,50 @@ export class Fleet {
     }
   }
 
+  // 共乘的輕傷：自己走到車尾，推床或前一人正在上車時先在旁邊等
+  * _rider(c, e, i) {
+    const { w } = this;
+    while (!c.call) yield;
+    for (let t = 0; t < 0.15 + i * 0.55;) t += yield;
+    const g = Object.assign(new Agent(e.role, e.n), { pos: e.pos, yaw: e.yaw, y: e.y, size: e.size, motion: e.motion, worn: e.worn, p: e.p, soft: true });
+    const spot = V(c.bx + (i ? 0.95 : -0.9), 0, c.rearZ - 1.25);      // 車門外側，不擋住車尾正中
+    g.path = w._aside(e.pos, w.route(e.pos, spot));
+    g.face = i ? -0.7 : 0.7;
+    e.mode = 'hidden';
+    w.draw(g, e.role, e.tint);          // 交接的這一格也要畫，否則會閃一下
+    const step = (dt, v) => { g.walk(dt, v); g.y *= 0.9; w.draw(g, e.role, e.tint); };
+    while (g.pos.distanceTo(spot) > 0.9 || !c.clear || c.climb) {
+      const bed = c.st && c.st.load && c.st.k < 1 && g.pos.distanceTo(c.st.pos) < 1.8;      // 推床經過時先讓
+      step(yield, bed ? 0 : 2.3);
+    }
+    c.climb = e;
+    const door = V(c.bx, 0, c.rearZ - 0.3);
+    g.path = [V(c.bx, 0, c.rearZ - 1.05), door];
+    g.face = 0;
+    for (let t = 0; t < 3 && g.pos.distanceTo(door) > 0.2;) { const dt = yield; t += dt; step(dt, 1.9); }
+    g.soft = false;
+    for (let t = 0; t < 0.95;) { const dt = yield; t += dt; this._climb(c, g, t / 0.95, dt, 'push', e.role, e.tint); }
+    c.climb = null;
+    e.mode = 'gone';
+    c.riders = c.riders.filter((r) => r !== e);
+  }
+
+  // 等共乘的輕傷都上車；救護員在門邊協助，最後才上。seated：駕駛已經回到駕駛座
+  * _help(c, a, b, seated) {
+    const { w } = this;
+    c.clear = true;
+    a.path = [V(c.bx - 0.62, 0, c.rearZ - 0.6)]; a.face = Math.PI / 2; a.rest = 'idle';
+    for (let t = 0; c.riders.length && t < 16;) {
+      const dt = yield;
+      t += dt;
+      a.walk(dt, 2.4); w.draw(a, a.role);
+      if (b.path.length || !seated) { b.walk(dt, 3.6); if (b.path.length || !seated) w.draw(b, b.role); }
+    }
+    for (const r of c.riders) r.mode = 'gone';
+    c.riders = []; c.walkers = [];
+    a.path = [];
+  }
+
   * _load(c, e) {
     const { w } = this;
     while (!this.sim.staff.some((s) => s.carId === c.id && w.crew.has(s.id))) yield;
@@ -298,6 +354,7 @@ export class Fleet {
 
     if (walks) {
       const g = V(e.pos.x - 0.62, 0, e.pos.z + 0.1);
+      c.call = c.clear = true;
       b.path = w._aside(b.pos, w.route(b.pos, V(c.bx + 0.62, 0, c.rearZ - 0.55))); b.face = 0;
       a.path = w._aside(a.pos, w.route(a.pos, g)); a.face = Math.PI / 2;
       yield* this._go([[a, run], [b, 3]], () => a.path.length === 0);
@@ -313,11 +370,13 @@ export class Fleet {
       while (d < rail.len) {
         const dt = yield;
         v = Math.min(2.35, v + dt * 3, Math.sqrt(2 * 3 * Math.max(0.02, rail.len - d)));
+        c.clear = rail.len - d > 3.4;                                    // 快到車尾了，其他人先別上車
+        if (c.climb && rail.len - d < 1.5) v = 0;                        // 前一人還在上車，先等一下
         d += v * dt;
         if (rail.len - d < 0.03) d = rail.len;
         e.yaw = angleLerp(e.yaw, rail.at(d, e.pos), 1 - Math.exp(-dt * 8));
         e.y *= 0.9;
-        e.motion.play('walkArm', { fade: 0.3 });
+        e.motion.play(v ? 'walkArm' : 'idle', { fade: 0.3 });
         e.motion.update(dt, v, w.body * e.size);
         w.draw(e, e.role, e.tint);
         // 陪同者走在斜後方扶著
@@ -328,8 +387,20 @@ export class Fleet {
         b.walk(dt, 3); w.draw(b, b.role);
       }
       // 上車：踏上後保險桿進入車廂
-      b.path = this._cab(c, b);
-      yield* this._board(c, [[e, 0, 'push', e.role, e.tint], [a, 0.55, 'push', a.role]], b);
+      if (c.riders.length) {
+        for (let t = 0; t < 0.95;) {
+          const dt = yield;
+          t += dt;
+          this._climb(c, e, t / 0.95, dt, 'push', e.role, e.tint);
+          for (const g of [a, b]) { g.walk(dt, 2.4); w.draw(g, g.role); }
+        }
+        yield* this._help(c, a, b, false);
+        b.path = this._cab(c, b);
+        yield* this._board(c, [[a, 0, 'push', a.role]], b);
+      } else {
+        b.path = this._cab(c, b);
+        yield* this._board(c, [[e, 0, 'push', e.role, e.tint], [a, 0.55, 'push', a.role]], b);
+      }
     } else {
       const st = c.st;
       const g = V(e.pos.x + 0.69, 0, e.pos.z);        // 停在傷患右側走道；左側是隔壁救護員的位置
@@ -386,6 +457,7 @@ export class Fleet {
         hold(dt, k, e.pos.x, e.pos.z);
       }
       st.load = e;
+      c.call = true;
       // 升起床面，兩人扶著床頭床尾
       while (st.low > 0) {
         const dt = yield;
@@ -408,6 +480,7 @@ export class Fleet {
         a.motion.play('push', { fade: 0.2 }); a.motion.update(dt, 1.7, w.body); w.draw(a, a.role);
         if (b.path.length || b.pos.z < c.rearZ + 3.4) { b.walk(dt, 3.6); if (b.path.length) w.draw(b, b.role); }
       }
+      if (c.riders.length) yield* this._help(c, a, b, true);
       yield* this._board(c, [[a, 0, 'push', a.role]], b);
     }
     e.mode = 'gone';
@@ -434,6 +507,19 @@ export class Fleet {
     return [V(c.bx + s, 0, c.rearZ - (b.pos.x > c.bx ? 0.1 : 0.9)), V(c.bx + s, 0, c.rearZ + 3.5)];
   }
 
+  // 踏上後保險桿、走進車廂；u 由 0 到 1，進到車廂內就被車體遮住，不必再畫
+  _climb(c, a, k, dt, clip, role, tint) {
+    if (k >= 1) return;
+    const u = Math.max(0, k);
+    a.pos.x += (c.bx - a.pos.x) * Math.min(1, dt * 6);
+    if (k > 0) a.pos.z = Math.max(a.pos.z, c.rearZ - 0.5 + u * 1.5);
+    a.y = ease((u - 0.12) / 0.4) * FLOOR * 0.8;
+    a.yaw = angleLerp(a.yaw, 0, 1 - Math.exp(-dt * 10));
+    a.motion.play(k > 0 ? clip : 'idle', { fade: 0.2 });
+    a.motion.update(dt, k > 0 ? 1.5 : 0, this.w.body);
+    if (u < 0.66) this.w.draw(a, role, tint);
+  }
+
   // 走進車廂、關後門，駕駛同時就位
   * _board(c, list, b) {
     const { w } = this;
@@ -442,18 +528,7 @@ export class Fleet {
     while (t < span + 0.5 || b.path.length) {
       const dt = yield;
       t += dt;
-      for (const [a, delay, clip, role, tint] of list) {
-        const k = (t - delay) / 0.95;
-        if (k >= 1) continue;
-        const u = Math.max(0, k);
-        a.pos.x += (c.bx - a.pos.x) * Math.min(1, dt * 6);
-        if (k > 0) a.pos.z = Math.max(a.pos.z, c.rearZ - 0.5 + u * 1.5);
-        a.y = ease((u - 0.12) / 0.4) * FLOOR * 0.8;
-        a.yaw = angleLerp(a.yaw, 0, 1 - Math.exp(-dt * 10));
-        a.motion.play(k > 0 ? clip : 'idle', { fade: 0.2 });
-        a.motion.update(dt, k > 0 ? 1.5 : 0, w.body);
-        if (u < 0.66) w.draw(a, role, tint);        // 之後已在車廂內，被車體遮住
-      }
+      for (const [a, delay, clip, role, tint] of list) this._climb(c, a, (t - delay) / 0.95, dt, clip, role, tint);
       if (t > span - 0.25) c.door = Math.max(0, c.door - dt / 0.5);
       if (b.path.length) { b.walk(dt, 3.6); if (b.path.length) w.draw(b, b.role); }
       if (t > 9) break;
@@ -522,8 +597,10 @@ export class Fleet {
       const { car } = c;
       if (c.job) { if (!c.started) { c.job.next(); c.started = true; } if (c.job && c.job.next(dt).done) c.job = null; }
       if (!c.job) c.started = false;
+      c.walkers = c.walkers.filter((g) => !g.next(dt).done);
       if (c.phase === 'none') {
-        const t = car.state === 'enroute' ? car.timer - sim.t + 3.2 : car.state === 'away' && !car.recalled ? car.timer + 3.2 : car.state === 'arriving' ? car.timer : car.state === 'parked' ? 0 : 1e9;
+        // 有傷患在等這台車（畫面進度落後）就立刻進場
+        const t = c.job ? 0 : car.state === 'enroute' ? car.timer - sim.t + 3.2 : car.state === 'away' && !car.recalled ? car.timer + 3.2 : car.state === 'arriving' ? car.timer : car.state === 'parked' ? 0 : 1e9;
         if (t < 14) {
           const bay = this._free(c);
           const legs = this._in(bay, 0);

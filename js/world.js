@@ -219,15 +219,20 @@ export class World {
     this.overlay.add(this.markers);
     // 選取光圈
     this.ring = new T.Mesh(new T.PlaneGeometry(2.6, 2.6).rotateX(-Math.PI / 2), new T.ShaderMaterial({
-      transparent: true, depthWrite: false, uniforms: { t: { value: 0 }, uK: { value: 1 } },
+      transparent: true, depthWrite: false, uniforms: { t: { value: 0 }, uK: { value: 1 }, uA: { value: 1 } },
       vertexShader: 'varying vec2 u; void main(){ u=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-      fragmentShader: `varying vec2 u; uniform float t,uK; void main(){ float r=length(u); float a=atan(u.y,u.x)/6.2831853; float w=fwidth(r);
+      fragmentShader: `varying vec2 u; uniform float t,uK,uA; void main(){ float r=length(u); float a=atan(u.y,u.x)/6.2831853; float w=fwidth(r);
         float band=smoothstep(.70-w,.70,r)*(1.-smoothstep(.77,.77+w,r)); float gap=smoothstep(.10,.14,abs(fract(a*4.+t*.18)-.5)); float glow=exp(-abs(r-.735)*11.)*.45+(1.-smoothstep(.0,.74,r))*.16;
-        float o=max(band*gap,glow*step(r,1.)*(1.-smoothstep(.86,1.,r))); gl_FragColor=vec4(vec3(1.35)*uK,o); }`,
+        float o=max(band*gap,glow*step(r,1.)*(1.-smoothstep(.86,1.,r))); gl_FragColor=vec4(vec3(1.35)*uK,o*uA); }`,
     }));
     this.ring.renderOrder = 4;
     this.ring.visible = false;
     this.scene.add(this.ring);
+    // 共乘時會一起走的綠色：較小、較淡的光圈
+    const mate = this.ring.material.clone();
+    mate.uniforms = { t: this.ring.material.uniforms.t, uK: this.ring.material.uniforms.uK, uA: { value: 0.42 } };
+    this.mateRings = [0, 1].map(() => { const r = new T.Mesh(this.ring.geometry, mate); r.renderOrder = 4; r.visible = false; this.scene.add(r); return r; });
+    this.mates = [];
     // 煙與水蒸氣
     const sg = new T.PlaneGeometry(1, 1);
     const sn = 26;
@@ -483,6 +488,7 @@ export class World {
     this.pre = [];
     this.returns = [];
     this.moves = [];
+    this.mates = [];
     this.selected = null;
     if (level.sky !== this.skyName) this.setSky(level.sky);
     this.fleetMax = level.fleet;
@@ -490,17 +496,18 @@ export class World {
     this.fleet.reset(sim);
     for (const t of this.teams) { t.job = null; t.rail = null; t.phase = 0; t.hold = 0; t.pos.copy(t.home); }
     sim.findSlot = (p, used) => this._nearSlot(p, used);
+    sim.carReady = (car) => this.fleet.ready(car.id);
     this.covers = [];
     this.cop.job = null;
     this.cop.place(this.cop.home.x, this.cop.home.z, 0.9);
     sim.on('cover', ({ p }) => { const e = this.pats.get(p.id); if (e) { e.sheet = 0; this.covers.push(e); } });
     sim.on('arrive', ({ p }) => this._arrive(p))
       .on('worsen', ({ p }) => { const e = this.pats.get(p.id); if (e) { this._dress(e); if (e.mode === 'mat' && !this.moves.includes(e) && !this.teams.some((t) => t.job === e)) this.moves.push(e); } })
-      .on('dispatch', ({ p, car }) => {
+      .on('dispatch', ({ p, car, riders }) => {
         this.officer.motion.play('signal', { fade: 0.2, at: 0 });
         this.officer.rest = 'signal';
         const e = this.pats.get(p.id);
-        if (e) this.fleet.dispatch(car, e);
+        if (e) this.fleet.dispatch(car, e, riders.map((q) => this.pats.get(q.id)).filter(Boolean));
       })
       .on('carRecalled', ({ car }) => this.fleet.recall(car));
   }
@@ -1113,6 +1120,11 @@ export class World {
       this.ring.material.uniforms.t.value = t;
       this.ring.scale.setScalar((['lie', 'pain', 'dead', 'recline'].includes(e.pose) ? 1.0 : 0.78) * (1 + Math.sin(t * 5) * 0.025));
     }
+    this.mateRings.forEach((r, i) => {
+      const m = this.ring.visible && this.pats.get(this.mates[i]);
+      r.visible = !!m && m.mode === 'mat' && m.p.state === 'mat';
+      if (r.visible) { r.position.set(m.pos.x, 0.05, m.pos.z); r.scale.setScalar(0.6); }
+    });
   }
 
   // 濕地倒影：以路面為鏡面，從地下的對稱視角再畫一次
@@ -1143,7 +1155,7 @@ export class World {
     m.projectionMatrix.copy(c.projectionMatrix);
     m.projectionMatrix.elements[8] *= -1;
     m.projectionMatrixInverse.copy(m.projectionMatrix).invert();
-    const hide = [...this.stage.noReflect, ...Object.values(this.stage.matMeshes), ...this.batches.map((b) => b.mesh), this.stage.shade.mesh, this.stage.shadeBox.mesh, this.ring, this.rain];
+    const hide = [...this.stage.noReflect, ...Object.values(this.stage.matMeshes), ...this.batches.map((b) => b.mesh), this.stage.shade.mesh, this.stage.shadeBox.mesh, this.ring, ...this.mateRings, this.rain];
     const was = hide.map((o) => o.visible);
     hide.forEach((o) => { o.visible = false; });
     this.renderer.setRenderTarget(this.mirror);

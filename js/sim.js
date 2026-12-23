@@ -2,7 +2,7 @@
 // 核心概念：車輛停在現場 = 有車可送 + 有 2 名救護員在照顧傷患。車開走，兩者一起離開。
 
 import {
-  DURATION, RESERVE, BASE_STAFF, STAFF_PER_CAR, CARE, DECAY, TURN, CALLSIGNS, NOTES,
+  DURATION, RESERVE, BASE_STAFF, STAFF_PER_CAR, CARE, SEATS, SHARE, DECAY, TURN, CALLSIGNS, NOTES,
 } from './levels.js';
 
 export const WALK_IN = 6.5;      // 傷患從事故點送到地墊
@@ -29,6 +29,7 @@ export class Sim {
     this.rng = makeRng(seed);
     this.dice = makeRng(seed ^ 0x5bd1e995);   // 病情突變另用一組亂數，不影響傷患與車輛的排程
     this.findSlot = null;    // 由 3D 場景提供：在新地墊上找離傷患最近的空位
+    this.carReady = null;    // 由 3D 場景提供：這台車在畫面上是否已經停妥
     this.t = 0;
     this.over = false;
     this.patients = [];
@@ -134,6 +135,11 @@ export class Sim {
   // ---------- 查詢 ----------
   get fleet() { return this.cars.filter((c) => c.state !== 'gone' && !c.recalled); }
   get parked() { return this.cars.filter((c) => c.state === 'parked'); }
+  // 下一台要派的車：優先挑畫面上已經停妥的，傷患才不必等車子倒車入庫
+  get nextCar() {
+    const list = this.parked.sort((a, b) => a.slot - b.slot);
+    return (this.carReady && list.find((c) => this.carReady(c))) || list[0];
+  }
   get staffOnScene() { return this.staff.filter((s) => s.onScene).length; }
   onMat(sev) { return this.patients.filter((p) => p.sev === sev && p.state === 'mat'); }
   demandWith(red, yellow, green) {
@@ -157,6 +163,16 @@ export class Sim {
     };
   }
 
+  // 可以同車的綠色：先挑圈圈剩最少的
+  riders(p) {
+    return this.onMat('green').filter((q) => q !== p && this.isReady(q))
+      .sort((a, b) => a.health - b.health || a.id - b.id).slice(0, SEATS[p.sev]);
+  }
+
+  // 多載 n 人時的平均往返秒數，以及比單獨載一人晚幾秒回來
+  tripTime(n = 0) { return this.level.cycle * (1 + SHARE.trip * n); }
+  extraTime(n) { return n * SHARE.load + this.tripTime(n) - this.tripTime(); }
+
   // 十秒內就會到場的車（進場中、返程將到、增援將到），也算可掌握的能量
   get soonCars() {
     return this.cars.filter((c) => !c.recalled && (c.state === 'arriving'
@@ -176,11 +192,12 @@ export class Sim {
   }
 
   // ---------- 玩家動作 ----------
-  dispatch(pid) {
+  // share：綠色坐滿一車，或讓黃色多帶一名綠色
+  dispatch(pid, share = false) {
     const p = this.patients.find((x) => x.id === pid);
     if (!p || p.state !== 'mat') return { ok: false, reason: 'gone' };
     if (p.prep > 0) return { ok: false, reason: 'prep' };
-    const car = this.parked.sort((a, b) => a.slot - b.slot)[0];
+    const car = this.nextCar;
     if (!car) return { ok: false, reason: 'nocar' };
 
     let verdict;
@@ -191,23 +208,26 @@ export class Sim {
     } else if (p.sev === 'green') verdict = this.assessGreen();
     else verdict = 'waste';
 
+    const riders = share ? this.riders(p) : [];
     const rec = {
-      i: this.dispatches.length, t: this.t, sev: p.sev, orig: p.orig, pid, car: car.name,
+      n: 1 + riders.length, i: this.dispatches.length, t: this.t, sev: p.sev, orig: p.orig, pid, car: car.name,
       carId: car.id, verdict, carsLeft: this.parked.length - 1,
       staffLeft: this.staffOnScene - STAFF_PER_CAR, soon: this.soonCars, urgent: this.urgentCount, blocked: [],
     };
     this.dispatches.push(rec);
 
-    p.state = 'loading';
-    p.dispatchedAt = this.t;
-    p.carId = car.id;
+    for (const q of [p, ...riders]) {
+      q.state = 'loading';
+      q.dispatchedAt = this.t;
+      q.carId = car.id;
+    }
     car.state = 'loading';
-    car.timer = LOAD_TIME;
-    car.load = pid;
+    car.timer = LOAD_TIME + riders.length * SHARE.load;
+    car.load = [p, ...riders];
     car.lastDispatch = rec;
     this._setCrew(car, false);
     this._assignCare();
-    this.emit('dispatch', { p, car, rec });
+    this.emit('dispatch', { p, car, rec, riders });
     return { ok: true, verdict, rec };
   }
 
@@ -330,13 +350,12 @@ export class Sim {
       } else if (c.state === 'loading') {
         c.timer -= dt;
         if (c.timer <= 0) {
-          const p = this.patients.find((x) => x.id === c.load);
-          p.state = 'gone';
+          for (const p of c.load) p.state = 'gone';
           c.state = 'away';
+          c.timer = this.tripTime(c.load.length - 1) * (0.92 + this.rng() * 0.16);
           c.load = null;
           c.trips++;
-          c.timer = this.level.cycle * (0.92 + this.rng() * 0.16);
-          this.emit('carLeaves', { car: c, p });
+          this.emit('carLeaves', { car: c });
         }
       } else if (c.state === 'away') {
         c.timer -= dt;

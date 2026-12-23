@@ -7,6 +7,11 @@ export const BASE_STAFF = 2;        // 不隨車離開的常駐救護員
 export const STAFF_PER_CAR = 2;     // 每台車帶來的救護員
 export const CARE = { yellow: 3, green: 5 };  // 照顧比：紅 1:1、黃 1:3、綠 1:5
 
+// 共乘：主要傷患之外，還能再坐幾名綠色。紅色一車一名、黃色可加 1 名綠色、綠色一車最多 3 名
+export const SEATS = { red: 0, yellow: 1, green: 2, black: 0 };
+// 每多載一人的代價：上車多幾秒、往返時間多幾成
+export const SHARE = { load: 3, trip: 0.15 };
+
 // 惡化時間（秒）：從滿格到歸零
 export const DECAY = {
   red: { cared: 120, alone: 34 },     // 紅色即使有人照顧仍需儘速後送
@@ -31,7 +36,7 @@ export const LEVELS = {
     key: 'easy', name: '簡單', theme: '車輛充足', sky: 'day',
     brief: '十台救護車陸續到場，運能充足。紅黃都送出之後，綠區的輕傷該怎麼辦？',
     fleet: 10, startCars: 4, carInterval: 5, cycle: 40, opening: 6,
-    patients: { red: 6, yellow: 8, green: 20, black: 2 },
+    patients: { red: 6, yellow: 8, green: 25, black: 2 },
     lastArrival: 212,
     greenHold: 0.3,       // 結束時仍留在現場、有人照顧的綠色可得的分數比例
     scripts: [
@@ -43,7 +48,7 @@ export const LEVELS = {
     key: 'medium', name: '中等', theme: '車況多變', sky: 'dusk',
     brief: '五台救護車起步，途中會有增援，也會被調走。同一位輕傷傷患，此刻該不該送，答案會變。',
     fleet: 5, startCars: 3, carInterval: 8, cycle: 60, opening: 4,
-    patients: { red: 8, yellow: 9, green: 12, black: 2 },
+    patients: { red: 8, yellow: 9, green: 17, black: 2 },
     lastArrival: 192,
     greenHold: 0.45,
     scripts: [
@@ -61,9 +66,9 @@ export const LEVELS = {
   },
   hard: {
     key: 'hard', name: '困難', theme: '車輛不足', sky: 'night',
-    brief: '只有四台救護車。每送出一名輕傷，現場就少一台車、兩名救護員。先問自己：下一名紅色出來時，還有車嗎？',
+    brief: '只有四台救護車。每為輕傷派一台車，現場就少一台車、兩名救護員。先問自己：下一名紅色出來時，還有車嗎？',
     fleet: 4, startCars: 2, carInterval: 9, cycle: 50, opening: 4,
-    patients: { red: 7, yellow: 7, green: 13, black: 3 },
+    patients: { red: 7, yellow: 7, green: 18, black: 3 },
     lastArrival: 195,
     greenHold: 0.75,
     scripts: [

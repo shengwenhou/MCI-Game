@@ -192,7 +192,8 @@ body[data-screen="play"] #hud { display: block; pointer-events: none; }
 #dock .btn.primary:hover { background: #4a90ee; }
 #dock .btn:disabled { background: rgb(255 255 255 / .10); border-color: transparent; color: var(--on-2); }
 #btn-act { min-width: 148px; line-height: 1.2; }
-#btn-act small { display: block; font-weight: 500; font-size: .78rem; opacity: .9; }
+#btn-alt { min-width: 132px; line-height: 1.2; }
+.card-actions small { display: block; font-weight: 500; font-size: .78rem; opacity: .9; }
 #card-empty { padding: 10px 18px; align-self: center; color: var(--on-2); }
 #chips { display: flex; border-left: 1px solid var(--panel-line); }
 .chip { width: 80px; border: 0; background: none; padding: 8px 4px 7px; border-left: 1px solid var(--panel-line); display: grid; grid-template-columns: auto auto; justify-content: center; align-content: center; align-items: center; gap: 1px 8px; }
@@ -296,7 +297,8 @@ details summary { cursor: pointer; font-weight: 700; padding: 12px 0 4px; }
   #card .who { font-size: .95rem; line-height: 1.45; } #card-after { font-size: .86rem; line-height: 1.45; }
   .card-actions { grid-column: 1; grid-row: auto; margin-top: 3px; }
   .card-actions .btn { flex: 1; min-height: 46px; padding: 5px 12px; }
-  #btn-act small { display: inline; margin-left: 8px; }
+  #btn-act:only-child small, #btn-alt[hidden] + #btn-act small { display: inline; margin-left: 8px; }
+  .card-actions .btn { line-height: 1.2; }
   #card-empty { padding: 7px 12px; font-size: .84rem; text-align: center; }
   .verdict { gap: 6px 16px; }
   .grade { font-size: 3.8rem; }
@@ -306,6 +308,8 @@ details summary { cursor: pointer; font-weight: 700; padding: 12px 0 4px; }
 }
 /* 手機橫式：壓縮高度 */
 @media (max-height: 480px) and (min-width: 560px) {
+  #btn-alt { min-width: 104px; }
+  .card-actions .btn { padding-left: 12px; padding-right: 12px; }
   body { font-size: 14px; }
   body[data-screen="menu"] #menu, body[data-screen="title"] #menu { padding-top: 14px; gap: 8px; }
   .menu-copy h1 { font-size: 1.7rem; } .menu-copy h1 br { display: none; }
