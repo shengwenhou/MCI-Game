@@ -69,7 +69,7 @@
 
 每局開始與結束時，各送出一筆匿名資料到指定的 Google 試算表：難度、總分與三個分項、死亡人數、過早送出的輕傷人數、共乘車次、車輛閒置秒數、這台裝置第幾局、課程代碼與規則版本。不含姓名、帳號與裝置識別碼，玩家可在說明頁或成績紀錄頁選擇不參加。
 
-`js/collect.js` 的 `COLLECT_URL` 留白時完全不啟用。設定方式見 `tools/成績收集設定步驟.md`。
+`js/collect.js` 的 `COLLECT_URL` 留白時完全不啟用。設定方式見 `tools/成績收集設定步驟.md`。每局的明細只保存到學期結束（1 月 31 日與 7 月 31 日清除），之後只留統計結果。
 
 ## 本機執行
 
@@ -90,9 +90,32 @@
 1. 修改 `js/three.js` 的版本號，以及 `index.html` 裡所有 three.js 網址。
 2. 算出新的核對碼，填入 `index.html` 的 `integrity`（前面加上 `sha384-`）：`curl -s 新檔案的網址 | openssl dgst -sha384 -binary | openssl base64 -A`
 3. `<script type="importmap">` 的內容只要改過一個字，CSP 裡的 `'sha256-…'` 也要重算：對兩個標籤之間的文字做 SHA-256，再轉為 Base64。沒有更新時遊戲仍可執行，但核對碼會失效，主控台會出現錯誤訊息。
-4. 故意把核對碼改錯一個字，確認遊戲會停在「無法下載 3D 元件」，再改回來。
+4. 執行 `node tools/test.mjs --online`，確認核對碼與實際檔案相符。
+5. 故意把核對碼改錯一個字，確認遊戲會停在「無法下載 3D 元件」，再改回來。
 
 成績只會從 `js/collect.js` 的 `OFFICIAL` 所列網址以正式版本送出；改用自訂網域時要先加入名單。
+
+這個網站與同帳號的其他 GitHub Pages 網站共用網域，彼此讀得到對方存在瀏覽器裡的內容。目前只存遊戲紀錄，可以接受；若要加入登入、姓名或排行榜，請先改用獨立網域。
+
+### 外部元件
+
+| 元件 | 版本 | 來源 | 授權 | 用途 |
+|---|---|---|---|---|
+| three.js | 0.170.0（固定） | jsDelivr，備援 unpkg | MIT | 3D 繪圖；載入時核對內容 |
+| Noto Sans TC | 由 Google 更新 | Google Fonts | SIL OFL 1.1 | 中文字型；無法載入時改用裝置內建字型 |
+| Google Apps Script、Google 試算表 | 由 Google 更新 | Google | 服務條款 | 匿名成績統計 |
+| GitHub Pages | 由 GitHub 更新 | GitHub | 服務條款 | 發布網站 |
+
+每半年檢查一次（1 月底與 7 月底，與清除成績明細同一天）：執行 `node tools/test.mjs --online`。沒有漏洞時不需要為了版本新而升級，升級可能改變畫面。
+
+最近檢查：2026-12-25，three.js 0.170.0 沒有已知漏洞（資料來源為 [OSV](https://osv.dev/)），兩個來源的內容都與核對碼相符。
+
+### 上線前檢查
+
+1. 執行 `node tools/test.mjs`，要顯示「全部通過」。測試涵蓋收件程式、送件條件、瀏覽器紀錄損壞、網頁安全設定、公開檔案是否夾帶私人資料，以及試玩伺服器。不會寫入真實試算表。
+2. 用瀏覽器實際玩一局，主控台沒有錯誤。
+3. 改過 `tools/collector.gs` 時，推送不會更新收件服務，要另外依 `tools/成績收集設定步驟.md` 發布新版本。
+4. 推送後開啟正式網址，確認已經是新版。
 
 ## 檔案
 
@@ -102,6 +125,7 @@
 - `assets/`：模型與貼圖，全部自製（含配樂），合計約 11 MB；原始產生腳本在 `3D/20261223_大傷後送遊戲素材/`
 - `js/collect.js`：匿名成績回傳；`tools/collector.gs`：Google 試算表端的收件與分布圖
 - `tools/viewer.html`、`tools/crowd.html`：檢視模型與人物動作
+- `tools/test.mjs`：資安與收件測試，上線前執行（`node tools/test.mjs`）
 - `tools/balance.mjs`：以模擬玩家檢查各難度是否獎勵正確決策（`node tools/balance.mjs [局數] [每個動作幾秒] [難度]`）
 
 3D 繪圖使用 [three.js](https://threejs.org/)（MIT 授權）。

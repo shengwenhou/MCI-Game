@@ -1,0 +1,409 @@
+// 資安與收件測試：以替身執行，不寫入真實試算表，也不送出成績。只用 Node 內建功能，不必安裝套件。
+// 用法：node tools/test.mjs            改過程式後、上線前執行
+//       node tools/test.mjs --online   另外連網檢查 three.js 的內容、已知漏洞與最新版本（每半年一次）
+import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const text = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const load = (f, tag = '') => import(pathToFileURL(path.join(ROOT, f)).href + tag);
+const hash = (kind, data) => `${kind}-${crypto.createHash(kind).update(data).digest('base64')}`;
+
+let passed = 0;
+let failed = 0;
+let inGroup = 0;
+function check(name, got, want) {
+  const [g, w] = [JSON.stringify(got), JSON.stringify(want)];
+  if (g === w) { passed++; inGroup++; return; }
+  failed++;
+  console.log(`  ✗ ${name}\n      得到 ${g}\n      應為 ${w}`);
+}
+async function group(name, run) {
+  const before = failed;
+  inGroup = 0;
+  try { await run(); } catch (e) { failed++; console.log(`  ✗ 測試中斷：${e.stack}`); }
+  console.log(`${failed === before ? '✓' : '✗'} ${name}（通過 ${inGroup} 項${failed === before ? '' : `，不符 ${failed - before} 項`}）`);
+}
+
+// ---------------------------------------------------------------- 收件端替身
+const SCRIPT = text('tools/collector.gs');
+const NOON = Date.UTC(2026, 11, 24, 4, 0, 0);          // 台北時間 2026-12-24 12:00
+
+// data、starts：事先已有幾筆很久以前的資料；missing：缺少的工作表
+function collector({ data = 0, starts = 0, missing = [], locked = false, broken = false, blankTime = false, t = NOON } = {}) {
+  const clock = { t };
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(clock.t); }
+    static now() { return clock.t; }
+  }
+  const tab = (old) => ({
+    rows: [],
+    getLastRow() { return 1 + old + this.rows.length; },
+    appendRow(r) { if (broken) throw new Error('Service error'); this.rows.push(r); },
+    getRange(r, c) {
+      const i = r - 2 - old;
+      return {
+        getValue: () => (i >= 0 ? this.rows[i][c - 1] : blankTime ? '' : new Date(t - 10 * 864e5)),
+        setValue: (v) => { this.rows[i][c - 1] = v; },
+      };
+    },
+  });
+  const tabs = {};
+  for (const [name, old] of [['成績', data], ['開始', starts], ['拒收', 0]]) if (!missing.includes(name)) tabs[name] = tab(old);
+  const logs = [];
+  const lock = { got: 0, freed: 0 };
+  const ctx = {
+    Date: FakeDate,
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: (n) => tabs[n] || null }), flush() {} },
+    ContentService: { createTextOutput: (s) => s },
+    LockService: { getScriptLock: () => ({ tryLock: () => { if (!locked) lock.got++; return !locked; }, releaseLock: () => { lock.freed++; } }) },
+    Utilities: {
+      formatDate: (d, timeZone, f) => {
+        const [y, m, day] = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d).split('-');
+        return f.replace("'v'", 'v').replace('yyyy', y).replace('MM', m).replace('dd', day);
+      },
+    },
+    console: { error: (m) => logs.push(m) },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(SCRIPT, ctx);
+  return {
+    clock, tabs, logs, lock, status: () => ctx.doGet(), raw: ctx,
+    post: (b) => ctx.doPost({ postData: { contents: typeof b === 'string' ? b : JSON.stringify(b) } }),
+    refused: () => tabs['拒收'].rows.map((r) => r.slice(1).join()).join('｜'),
+  };
+}
+
+const START = { k: 'start', level: 'easy', n: 1, nl: 1, cls: '', v: 'v2026.12.23' };
+const END = { k: 'end', level: 'hard', n: 3, nl: 1, total: 100, grade: 'A', rescue: 50, timing: 30, scene: 20, died: 0, early: 0, shared: 9, idle: 0, cls: 'EMT115A', v: 'v2026.12.23' };
+const FORMAT = '1,0,0,0,0';          // 拒收原因：格式不符
+const VALUE = '0,1,0,0,0';           // 拒收原因：數值不合理
+
+await group('收件端：異常資料', () => {
+  const accept = (name, body, cls = "'EMT115A") => {
+    const c = collector();
+    check(name, [c.post(body), c.tabs['成績'].rows.map((r) => r[13]).join(), c.refused()], ['ok', cls, '']);
+  };
+  const reject = (name, body, why) => {
+    const c = collector();
+    check(name, [c.post(body), c.tabs['成績'].rows.length + c.tabs['開始'].rows.length, c.refused()], ['ignored', 0, why]);
+  };
+  accept('正常成績', END);
+  accept('課程代碼放公式', { ...END, cls: '=IMPORTXML("http://x")' }, "'IMPORTXMLhttpx");
+  accept('課程代碼以 + 開頭', { ...END, cls: '+1+1' }, "'11");
+  accept('課程代碼以 @ 開頭', { ...END, cls: '@SUM(1)' }, "'SUM1");
+  accept('課程代碼以 tab 開頭', { ...END, cls: '\t=1' }, "'1");
+  accept('課程代碼放 HTML', { ...END, cls: '<img onerror=1>' }, "'imgonerror1");
+  accept('課程代碼為物件', { ...END, cls: { a: 1 } }, '');
+  accept('規則版本為明天（時區差）', { ...END, v: 'v2026.12.25' });
+  accept('同一天第二版規則', { ...END, v: 'v2026.12.23b' });
+  accept('本機測試', { ...END, v: '測試' });
+  accept('裝置無法記錄次數', { ...END, n: 0, nl: 0 });
+  reject('規則版本放公式', { ...END, v: '=1+1' }, VALUE);
+  reject('規則版本夾換行', { ...END, v: 'v2026.12.23\n=1' }, VALUE);
+  reject('規則版本以換行結尾', { ...END, v: 'v2026.12.23\n' }, VALUE);
+  reject('規則版本格式錯誤', { ...END, v: 'v9.9' }, VALUE);
+  reject('規則版本太舊', { ...END, v: 'v2020.01.01' }, VALUE);
+  reject('規則版本在未來', { ...END, v: 'v2026.12.26' }, VALUE);
+  reject('規則版本為陣列', { ...END, v: ['v2026.12.23'] }, VALUE);
+  reject('滿分卻是 D', { ...END, grade: 'D' }, VALUE);
+  reject('等級為陣列', { ...END, grade: ['A'] }, VALUE);
+  reject('總分 101', { ...END, total: 101 }, VALUE);
+  reject('總分有小數', { ...END, total: 99.5 }, VALUE);
+  reject('總分為字串', { ...END, total: '100' }, VALUE);
+  reject('死亡人數為負', { ...END, died: -1 }, VALUE);
+  reject('次數為無限大', JSON.stringify(END).replace('"n":3', '"n":1e400'), VALUE);
+  reject('分項加總與總分不符', { ...END, rescue: 0 }, VALUE);
+  reject('單一難度次數大於總次數', { ...END, n: 1, nl: 99 }, VALUE);
+  reject('有總次數卻沒有難度次數', { ...END, n: 5, nl: 0 }, VALUE);
+  reject('難度為 __proto__', '{"k":"start","level":"__proto__","n":1,"nl":1,"v":"v2026.12.23"}', FORMAT);
+  reject('難度為 constructor', { ...END, level: 'constructor' }, FORMAT);
+  reject('超過 1000 字', { ...END, x: 'a'.repeat(1000) }, FORMAT);
+  reject('不是 JSON', 'abc', FORMAT);
+  reject('內容為 null', 'null', FORMAT);
+  reject('內容為數字', '5', FORMAT);
+  reject('空白內容', '', FORMAT);
+  reject('未知類型', { ...END, k: 'x' }, FORMAT);
+  reject('類型為陣列', { ...END, k: ['end'] }, FORMAT);
+  check('沒有傳入內容', collector().raw.doPost(), 'ignored');
+});
+
+await group('收件端：頻率、容量與故障', () => {
+  // 每隔 gap 毫秒送一筆，共 times 筆，回傳收下幾筆
+  const flood = (c, times, gap) => { let ok = 0; for (let i = 0; i < times; i++) { c.clock.t += gap; ok += c.post(START) === 'ok'; } return ok; };
+  let c = collector({ starts: 20000 });
+  check('60 人在 3 秒內開始，全部收到', [flood(c, 60, 50), c.refused()], [60, '']);
+  c = collector({ starts: 20000 });
+  check('20 秒內送 1,000 筆，只收 300 筆', [flood(c, 1000, 20), c.refused(), c.lock.got === c.lock.freed], [300, '0,0,700,0,0', true]);
+  check('「開始」被灌時，「成績」照收', c.post(END), 'ok');
+  c.clock.t += 60000;
+  check('一分鐘後恢復收件', c.post(START), 'ok');
+  check('全新試算表的前 299 筆不受影響', flood(collector(), 299, 0), 299);
+  check('一天最多收 40,000 筆', flood(collector(), 57000, 1500), 40000);
+  check('一天 37,000 筆全部收到', flood(collector(), 37000, 2300), 37000);
+
+  check('狀態：正常', collector({ data: 14317, starts: 19870 }).status(), '成績收件服務運作正常。資料已使用 9%。');
+  check('狀態：八成', collector({ starts: 160000 }).status(), '成績收件服務運作正常。資料已使用 80%，請儘快備份並清除舊資料。');
+  check('狀態：已滿', collector({ data: 200000 }).status(), '資料已滿，目前不再收件。處理方式見設定步驟文件。');
+  check('狀態：未完成設定', collector({ missing: ['拒收'] }).status(), '尚未完成設定：請回到 Apps Script 執行一次 setup。');
+  c = collector({ data: 199999 });
+  check('最後一筆收下，下一筆拒收', [c.post(END), c.post(END), c.refused()], ['ok', 'ignored', '0,0,0,1,0']);
+
+  c = collector({ missing: ['拒收'] });
+  check('沒有「拒收」工作表仍可收件', [c.post(END), c.post('abc'), c.tabs['成績'].rows.length], ['ok', 'ignored', 1]);
+  c = collector({ missing: ['成績'] });
+  check('「成績」工作表遺失，記為程式錯誤', [c.post(END), c.refused(), c.logs.length], ['ignored', '0,0,0,0,1', 1]);
+  c = collector({ broken: true });
+  check('試算表故障時不中斷', [c.post(END), c.logs.length], ['ignored', 2]);
+  c = collector({ locked: true });
+  check('忙碌時寧可少算拒收筆數', [c.post('abc'), c.refused(), c.lock.freed], ['ignored', '', 0]);
+  check('時間欄被清空時照常收件', collector({ data: 14317, blankTime: true }).post(END), 'ok');
+  c = collector();
+  c.post('abc'); c.post('abc'); c.clock.t += 12.5 * 36e5; c.post({ ...END, n: -1 });
+  check('拒收依日期分列', c.refused(), '2,0,0,0,0｜0,1,0,0,0');
+});
+
+await group('收件端：重跑 setup 不動到資料', () => {
+  // 記錄 setup 對試算表做的每個動作；tabs 為 [名稱, 已使用欄數, 最大欄數]
+  const run = (...tabs) => {
+    const log = [];
+    const chain = (name) => new Proxy(() => {}, {
+      get: (_, k) => (...a) => {
+        if (k === 'getValues') return [['EMT115A'], [true], ['v2026.12.23']];
+        log.push([name, k, a]);
+        return chain(name);
+      },
+    });
+    const sheet = ([name, used, max]) => new Proxy({}, {
+      get: (_, k) => (...a) => {
+        if (k === 'getCharts') return [1, 2, 3];
+        const known = { getName: name, getLastColumn: used, getMaxColumns: max, getLastRow: name === '工作表1' ? 0 : 9 };
+        if (k in known) return known[k];
+        log.push([name, k, a]);
+        return chain(k === 'getRange' ? `${name}!${a.join()}` : name);
+      },
+    });
+    const list = tabs.map(sheet);
+    const book = {
+      setSpreadsheetTimeZone() {}, setActiveSheet() {}, getSheets: () => list,
+      getSheetByName: (n) => list.find((s) => s.getName() === n) || null,
+      insertSheet: (n) => { log.push([n, 'insertSheet', []]); list.push(sheet([n, 0, 26])); return list.at(-1); },
+      deleteSheet: (s) => log.push([s.getName(), 'deleteSheet', []]),
+    };
+    const ctx = { SpreadsheetApp: { getActiveSpreadsheet: () => book } };
+    vm.createContext(ctx);
+    vm.runInContext(SCRIPT, ctx);
+    ctx.setup();
+    // 只列出會增刪內容的動作；「分布」本來就會重建，不必列
+    const acts = log.filter(([n, k]) => n !== '分布' && /^(insertSheet|deleteSheet|delete\w+|clear\w*)$/.test(k)).map(([n, k, a]) => `${n} ${k} ${a.join()}`.trim());
+    return { acts, kept: log.filter(([n, k]) => n === '分布!B3:B5' && k === 'setValues').map((x) => x[2][0]) };
+  };
+  const r = run(['分布', 4, 26], ['成績', 15, 26], ['開始', 6, 26]);
+  check('舊版試算表：只刪右側空白欄、補上「拒收」', r.acts, ['成績 deleteColumns 16,11', '開始 deleteColumns 7,20', '拒收 insertSheet', '拒收 deleteColumns 7,20']);
+  check('保留原本的篩選條件', r.kept, [[['EMT115A'], [true], ['v2026.12.23']]]);
+  check('重跑一次：沒有增刪', run(['分布', 4, 26], ['成績', 15, 15], ['開始', 6, 6], ['拒收', 6, 6]).acts, []);
+  check('右側有您的筆記時，不刪欄位', run(['分布', 4, 26], ['成績', 18, 26], ['開始', 6, 6], ['拒收', 6, 6]).acts, []);
+  check('全新試算表：只刪空白的預設工作表', run(['工作表1', 0, 26]).acts.filter((x) => x.includes('deleteSheet')), ['工作表1 deleteSheet']);
+});
+
+// ---------------------------------------------------------------- 遊戲送件程式的替身
+const { LEVELS, RULES } = await load('js/levels.js');
+const GAME = 'shengwenhou.github.io';
+let visit = 0;
+
+// 模擬在某個網址開啟遊戲；store 是瀏覽器裡已有的內容，傳入 null 代表瀏覽器不允許儲存
+async function browser(host, search = '', store = {}) {
+  const sent = [];
+  const deny = () => { throw new Error('SecurityError'); };
+  const put = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  put('location', { hostname: host, search });
+  put('localStorage', store
+    ? { getItem: (k) => (Object.hasOwn(store, k) ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }
+    : { getItem: deny, setItem: deny });
+  put('fetch', async (url, o) => { sent.push({ host: new URL(url).hostname, options: o, body: JSON.parse(o.body) }); });
+  const { gameStarted, gameEnded } = await load('js/collect.js', `?${visit++}`);
+  // 開始的資料會晚幾秒才送，測試時立即送出
+  const start = (level) => { const wait = globalThis.setTimeout; globalThis.setTimeout = (f) => f(); try { gameStarted(level); } finally { globalThis.setTimeout = wait; } };
+  return { sent, store, start, end: gameEnded };
+}
+const RESULT = { total: 100, grade: 'A', parts: { rescue: 50, timing: 30, scene: 20 }, died: 0, facts: { early: 0, shared: 9, idleSec: 0 } };
+const RECORD = { at: 1766000000000, level: 'hard', levelName: '困難', theme: '車輛不足', total: 88, grade: 'A', parts: {}, bySev: {}, title: '標題', text: '說明', secs: 270, events: [], log: [] };
+
+await group('送件端：只在該送的時候送、只送該送的欄位', async () => {
+  const to = async (host, search, store) => {
+    const b = await browser(host, search, store);
+    b.start(LEVELS.hard); b.end(LEVELS.hard, RESULT);
+    return b.sent.map((x) => `${x.host} ${x.body.v}`);
+  };
+  const google = (v) => [`script.google.com ${v}`, `script.google.com ${v}`];
+  check('正式網址', await to(GAME), google(RULES));
+  check('正式網址加上 ?collect=，不會改送到別處', await to(GAME, '?collect=https://evil.test/x'), google(RULES));
+  check('選擇「不參加」，開始與結束都不送', await to(GAME, '', { mci3d_share: 'off' }), []);
+  check('正式網址加上 ?debug=1，不送', await to(GAME, '?debug=1'), []);
+  check('他人複製到自己的 github.io，不送', await to('someone-else.github.io'), []);
+  check('未列入名單的網域，不送', await to('mci.example.org', '?collect=https://evil.test/x'), []);
+  check('假冒內部網路的網域，不送', [await to('10.evil.com'), await to('10.0.0.67.evil.com')], [[], []]);
+  check('本機與手機試玩標為「測試」', [await to('localhost'), await to('10.0.0.67')], [google('測試'), google('測試')]);
+  check('?collect= 只在本機有效', await to('192.168.1.5', '?collect=https://stub.test/x'), ['stub.test 測試', 'stub.test 測試']);
+
+  const b = await browser(GAME, '?class=EMT115A%3Cimg%3E');
+  b.start(LEVELS.easy); b.end(LEVELS.easy, RESULT);
+  check('課程代碼去除符號', b.sent.map((x) => x.body.cls), ['EMT115Aimg', 'EMT115Aimg']);
+  check('開始時送出的欄位', Object.keys(b.sent[0].body), ['k', 'level', 'n', 'nl', 'cls', 'v']);
+  check('結束時送出的欄位', Object.keys(b.sent[1].body), ['k', 'level', 'n', 'nl', 'total', 'grade', 'rescue', 'timing', 'scene', 'died', 'early', 'shared', 'idle', 'cls', 'v']);
+  check('不帶登入資訊與來源網址', b.sent.map(({ options: o }) => [o.credentials, o.referrerPolicy]), [['omit', 'no-referrer'], ['omit', 'no-referrer']]);
+});
+
+await group('瀏覽器儲存內容損壞時仍可遊玩', async () => {
+  const count = async (store) => { const b = await browser(GAME, '', store); b.start(LEVELS.hard); return [b.sent[0].body.n, b.sent[0].body.nl]; };
+  check('沒有任何紀錄', await count({}), [1, 1]);
+  check('瀏覽器不允許儲存', await count(null), [1, 1]);
+  for (const v of ['{}', '5', 'null', '[null]', '{x']) check(`成績紀錄為 ${v}`, await count({ mci3d_records: v }), [1, 1]);
+  for (const v of ['5', '[]', '{x', '{"hard":-9}', '{"hard":"9"}', '{"hard":1.5}']) check(`遊玩次數為 ${v}`, await count({ mci3d_plays: v }), [1, 1]);
+  check('接續原本的次數', await count({ mci3d_plays: '{"easy":3,"hard":2}' }), [6, 3]);
+  check('由舊成績接續次數', await count({ mci3d_records: JSON.stringify([RECORD, null, RECORD]) }), [3, 3]);
+
+  const { loadRecords } = await load('js/debrief.js');
+  const read = async (list) => { await browser(GAME, '', { mci3d_records: JSON.stringify(list) }); return loadRecords().length; };
+  check('好壞混雜時只留下正常的紀錄', await read([RECORD, null, 5, { level: 'easy' }, RECORD]), 2);
+  check('總分夾帶 HTML 的紀錄不採用', await read([{ ...RECORD, total: '<img src=x onerror=1>' }]), 0);
+});
+
+await group('真實規則引擎的成績不會被拒收', async () => {
+  const { Sim } = await load('js/sim.js');
+  const { score } = await load('js/scoring.js');
+  const ready = (s, kinds) => kinds.flatMap((k) => s.onMat(k)).filter((p) => s.isReady(p));
+  const bots = {
+    重傷優先: (s) => ready(s, ['red', 'yellow', 'green'])[0],
+    亂按: (s) => { const l = ready(s, ['black', 'green', 'yellow', 'red']); return l[Math.floor(l.length * ((s.t * 7) % 1))]; },
+    什麼都不做: () => null,
+  };
+  // 用現在的時間：規則版本若忘了更新格式或寫成未來日期，這裡會被拒收
+  const c = collector({ data: 14317, starts: 19870, t: Date.now() });
+  const grades = new Set();
+  const refused = [];
+  let games = 0;
+  for (const level of Object.values(LEVELS)) {
+    for (const [name, bot] of Object.entries(bots)) {
+      for (let seed = 1; seed <= 4; seed++) {
+        const b = await browser(GAME, '?class=EMT115A');
+        const s = new Sim(level, seed * 7919);
+        b.start(level);
+        for (let next = 1; !s.over;) {
+          s.update(0.1);
+          if (s.t < next) continue;
+          const p = s.parked.length ? bot(s) : null;
+          if (p) { s.dispatch(p.id, seed % 2 === 0); next = s.t + 2.2; }
+        }
+        const r = score(s);
+        b.end(level, r);
+        games++;
+        grades.add(r.grade);
+        for (const { body } of b.sent) { c.clock.t += 1000; if (c.post(body) !== 'ok') refused.push(`${level.name} ${name} ${JSON.stringify(body)}`); }
+      }
+    }
+  }
+  check('沒有被拒收的成績', refused, []);
+  check('開始與成績都寫入', [c.tabs['開始'].rows.length, c.tabs['成績'].rows.length], [games, games]);
+  check('四種等級都測到', [...grades].sort(), ['A', 'B', 'C', 'D']);
+  const width = (name) => [...new Set(c.tabs[name].rows.map((r) => r.length))];
+  check('欄數與標題相同', [width('成績'), width('開始')], [[15], [6]]);
+
+  // 等級分界寫在兩個地方，改了一邊要記得改另一邊
+  const cut = (src) => [...src.matchAll(/>= (\d+)(?: \?|\) grade =) '([ABC])'/g)].map((m) => m[2] + m[1]);
+  check('等級分界與 js/scoring.js 相同', cut(SCRIPT), cut(text('js/scoring.js')));
+});
+
+const PAGE = text('index.html');
+const [, V] = text('js/three.js').match(/const V = '([\d.]+)'/);
+const SOURCES = [...text('js/three.js').matchAll(/`(https:[^`]+)`/g)].map((m) => m[1].replace('${V}', V));
+const MAP = PAGE.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1];
+const PINNED = JSON.parse(MAP).integrity;
+
+await group('網頁安全設定', () => {
+  const policy = {};
+  for (const part of PAGE.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1].split(';')) {
+    const [name, ...values] = part.trim().split(/\s+/);
+    policy[name] = values;
+  }
+  check('預設全部禁止', ['default-src', 'object-src', 'base-uri', 'form-action'].map((k) => policy[k]?.join()), ["'none'", "'none'", "'none'", "'none'"]);
+  check('程式來源沒有放寬', policy['script-src'], ["'self'", `'${hash('sha256', MAP)}'`, ...SOURCES]);
+  check('three.js 每個來源都有核對碼', Object.keys(PINNED), SOURCES);
+  check('各來源的核對碼相同', [new Set(Object.values(PINNED)).size, /^sha384-[\w+/]{64}$/.test(PINNED[SOURCES[0]])], [1, true]);
+  check('安全政策寫在所有程式之前', PAGE.indexOf('Content-Security-Policy') < PAGE.indexOf('<script'), true);
+  check('網頁裡沒有其他內嵌程式', [(PAGE.match(/<script(?![^>]*\bsrc=)/g) || []).length, (PAGE.match(/<[^>]+\son\w+=/g) || []).length], [1, 0]);
+  const collect = new URL(text('js/collect.js').match(/COLLECT_URL = '([^']+)'/)[1]);
+  check('收件網址在允許連線的名單內', policy['connect-src'].includes(collect.origin), true);
+  const css = [...PAGE.matchAll(/<link href="(https:[^"]+)" rel="stylesheet"/g)].map((m) => new URL(m[1]).origin);
+  check('外部樣式都在名單內', css.filter((o) => !policy['style-src'].includes(o)), []);
+
+  // 以下只比對程式文字，防止不小心刪掉；實際畫面仍要用瀏覽器確認
+  const main = text('js/main.js');
+  check('紀錄以純文字顯示', ['levelName', 'grade', 'title'].filter((k) => !main.includes(`esc(r.${k})`) || main.includes(`\${r.${k}}`)), []);
+  check('難度參數只接受有效值', main.includes("Object.hasOwn(LEVELS, query.get('level'))"), true);
+});
+
+await group('公開的檔案不含私人資料', () => {
+  const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' })
+    .split('\0').filter((f) => f && fs.existsSync(path.join(ROOT, f)));
+  check('資安報告、個人設定與環境檔沒有列入', files.filter((f) => /(^|\/)(SECURITY_|settings\.local\.json|\.env)/i.test(f)), []);
+  const secrets = {
+    信箱: /[\w.%+-]+@[a-z\d-]+(\.[a-z\d-]+)*\.[a-z]{2,}/i,
+    試算表網址: /docs\.google\.com\/spreadsheets\/d\/[\w-]{20,}/,
+    金鑰: /gh[pousr]_\w{20,}|github_pat_\w{20,}|AIza[\w-]{30,}|sk-[\w-]{20,}|BEGIN [A-Z ]*PRIVATE KEY/,
+    個人資料夾路徑: /\/Users\/\w+/,
+  };
+  const found = [];
+  for (const f of files.filter((x) => !/\.(jpg|jpeg|png|webp|glb|bin|mp3|m4a|ogg|wav|woff2?)$/i.test(x))) {
+    for (const [what, re] of Object.entries(secrets)) if (re.test(text(f))) found.push(`${f}：${what}`);
+  }
+  check('沒有信箱、金鑰、試算表網址或個人路徑', found, []);
+});
+
+await group('試玩伺服器', async () => {
+  const python = ['/opt/homebrew/bin/python3', '/usr/local/bin/python3'].find((p) => fs.existsSync(p)) || 'python3';
+  const port = await new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => done(p)); }); });
+  const server = spawn(python, [path.join(ROOT, 'server.py'), String(port)], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    await new Promise((done, fail) => { server.stdout.once('data', done); server.once('error', fail); server.once('exit', () => fail(new Error('伺服器沒有啟動'))); });
+    // 直接送出原始路徑；fetch 會先整理 ..，測不到繞過的寫法
+    const get = (url, host = '127.0.0.1') => new Promise((done) => {
+      http.get({ host, port, path: url, timeout: 3000 }, (res) => { res.resume(); done(res.statusCode); })
+        .on('timeout', function stop() { this.destroy(); }).on('error', () => done('連不上'));
+    });
+    check('遊戲檔案可以開啟', [await get('/'), await get('/js/main.js')], [200, 200]);
+    for (const p of ['/.gitignore', '/%2egitignore', '/js/../.gitignore', '/js/%2e%2e/.gitignore', '/.git/HEAD', '/.claude/launch.json', '/SECURITY_AUDIT.md', '/security_audit.md', '/js/']) {
+      check(`不提供 ${p}`, await get(p), 404);
+    }
+    const lan = Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal);
+    if (lan) check('預設模式下，其他裝置連不進來', await get('/', lan.address), '連不上');
+  } finally { server.kill(); }
+});
+
+if (process.argv.includes('--online')) {
+  const https = await import('node:https');               // 前面的測試換掉了 fetch，這裡改用 https 模組
+  const request = (url, body) => new Promise((done, fail) => {
+    const q = https.request(url, { method: body ? 'POST' : 'GET', timeout: 20000 }, (res) => {
+      const parts = [];
+      res.on('data', (d) => parts.push(d)).on('end', () => (res.statusCode === 200 ? done(Buffer.concat(parts)) : fail(new Error(`${url} 回應 ${res.statusCode}`))));
+    });
+    q.on('timeout', () => q.destroy(new Error(`${url} 逾時`))).on('error', fail).end(body);
+  });
+  await group('連網檢查：three.js', async () => {
+    for (const url of SOURCES) check(`${new URL(url).host} 的內容與核對碼相符`, hash('sha384', await request(url)), PINNED[url]);
+    const bugs = async (version) => (JSON.parse(await request('https://api.osv.dev/v1/query', JSON.stringify({ package: { name: 'three', ecosystem: 'npm' }, version }))).vulns || []).map((x) => x.id);
+    check('查詢方式有效（舊版 0.120.0 應查得到漏洞）', (await bugs('0.120.0')).length > 0, true);
+    check(`目前使用的 ${V} 沒有已知漏洞`, await bugs(V), []);
+    console.log(`  目前使用 ${V}，最新版為 ${JSON.parse(await request('https://registry.npmjs.org/three/latest')).version}。沒有漏洞時不需要為了版本新而升級。`);
+  });
+}
+
+console.log(failed ? `\n有 ${failed} 項不符，請先處理再上線。` : `\n全部通過，共 ${passed} 項。`);
+process.exitCode = failed ? 1 : 0;
