@@ -72,8 +72,22 @@ const MARK = {
 };
 const FACE = { ready: new T.Color('#2673e8'), treat: new T.Color('#f2f5f6'), alone: new T.Color('#d5251e'), leave: new T.Color('#c77700') };
 
-const YAW = 0.5;                          // 視角範圍（弧度）
+const FOV = 28;
 const PITCH = { wide: [0.524, 1.309], tall: [0.733, 1.309] };     // 俯角 30 至 75 度；直式從 42 度起，再低地墊會縮得太小
+// 左右轉過 29 度後，鏡頭逐漸壓低、視野變廣，帶出兩側的商家與事故現場。
+// max 是能轉到的角度（弧度），再多就被大樓擋住；其餘是轉到底時的預設俯角、最低俯角、視野，以及地墊往下讓出多少畫面。
+// 左側的近處有行道樹與號誌桿，鏡頭要比右側高
+const FREE = 0.5;
+const STREET = {
+  wide: { right: { max: 1.02, mid: 0.31, low: 0.20, fov: 40, drop: 0.7 }, left: { max: 0.87, mid: 0.50, low: 0.42, fov: 40, drop: 0.7 } },
+  tall: { right: { max: 0.88, mid: 0.56, low: 0.28, fov: 40, drop: 0.35 }, left: { max: 0.87, mid: 0.56, low: 0.46, fov: 40, drop: 0.35 } },
+};
+const ZOOM = 3;                           // 最多放大到 3 倍
+const LOWEST = 3.4;                       // 放大後鏡頭離地至少這麼高，不會鑽進車子裡
+const SHOPS = 17;                         // 兩側商家立面的位置（x）
+const CORNER = 4;                         // 街角大樓的南緣（z），再往北兩側都是大樓
+const lerp = (a, b, k) => a + (b - a) * k;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export class World {
   static async create(canvas, onProgress) {
@@ -114,11 +128,15 @@ export class World {
 
     this.scene = new T.Scene();
     this.scene.fog = new T.Fog('#b9d4e2', 40, 200);
-    this.camera = new T.PerspectiveCamera(28, 1, 1, 420);
+    this.camera = new T.PerspectiveCamera(FOV, 1, 1, 420);
     this.insets = { top: 0, bottom: 0, left: 0, right: 0 };
     this.yaw = this.yawGoal = 0;            // 左右旋轉
     this.tilt = this.tiltGoal = 0;          // 俯仰：相對於預設俯角的增減
     this.basePitch = 0.86;
+    this.flat = 0;                          // 畫面扁平的程度：0 為一般電腦螢幕，1 為手機橫式
+    this.near = this.nearGoal = 1;          // 縮放：鏡頭距離的比例，1 為全景，1/3 為放大 3 倍
+    this.pan = V();                         // 放大後的平移，相對於全景的中心
+    this.panGoal = V();
     this.time = 0;
     this.menuMode = true;
     this.fleetMax = 10;
@@ -906,7 +924,7 @@ export class World {
     const since = p.turnedAt === undefined ? 9 : this.sim.t - p.turnedAt;       // 病情突變的當下，圈圈放大閃兩下
     const pulse = (icon === 1 ? 1 + Math.sin(this.time * 7) * 0.09 : 1) * (since < 1.6 ? 1 + 0.45 * Math.abs(Math.sin(since * 3.93)) * (1 - since / 1.6) : 1);
     const up = { lie: 0.40, pain: 0.48, dead: 0.36, recline: 0.98, sit: 1.08, sitHead: 1.06, standArm: 1.86 }[e.pose] || 1.1;
-    const px = (this.layoutName === 'tall' ? 33 : Math.max(28, Math.min(40, this.h * 0.040))) * (this.selected === p.id ? 1.25 : 1);
+    const px = (this.layoutName === 'tall' ? 33 : Math.max(28, Math.min(40, this.h * 0.040))) * (this.selected === p.id ? 1.25 : 1) * Math.min(1.45, this.near ** -0.35);
     e.mark = { x: e.pos.x, y: up * this.body, z: e.pos.z - (['lie', 'dead', 'pain'].includes(e.pose) ? 0.95 : e.pose === 'recline' ? 0.34 : 0.1), px };
     aAt.setXYZW(i, e.mark.x, e.mark.y, e.mark.z, px * pulse);
   }
@@ -937,7 +955,7 @@ export class World {
 
   // 圈圈與身體都能點。差不多近時算圈圈的：它浮在最上層，玩家多半是看著它點，才不會選到後排的人
   pick(x, y) {
-    const reach = Math.max(28, this.w / 28);
+    const reach = Math.max(28, this.w / 28) * Math.min(2, 1 / this.near);
     let best = null;
     let bd = 1e9;
     for (const [id, e] of this.pats) {
@@ -968,20 +986,109 @@ export class World {
     this.markers.material.uniforms.uPx.value.set(2 / w, 2 / h);
     this.camera.aspect = w / h;
     const name = w / h < 0.95 ? 'tall' : 'wide';
-    if (name !== this.layoutName) this._layout(name);
+    if (name !== this.layoutName) { this._layout(name); this.home(); }       // 手機轉向後場地重排，視角一併回正
     this._fitted = false;
   }
 
   setInsets(i) { this.insets = i; this._fitted = false; }
 
-  // 玩家調整視角：左右各約 29 度，俯角範圍依版面而定
-  orbit(yaw, tilt) {
-    this.yawGoal = Math.max(-YAW, Math.min(YAW, yaw));
+  // 看向街景的那一側，以及程度：29 度以內為 0，轉到底為 1
+  _side(yaw) { return STREET[this.layoutName][yaw > 0 ? 'left' : 'right']; }
+
+  _street(yaw) { return ease(clamp01((Math.abs(yaw) - FREE) / (this._side(yaw).max - FREE))); }
+
+  // 某個旋轉角度下的俯角：[預設, 最低, 最高]
+  _pitches(yaw) {
     const [lo, hi] = PITCH[this.layoutName];
-    this.tiltGoal = Math.max(lo, Math.min(hi, this.basePitch + tilt)) - this.basePitch;
+    const { mid, low } = this._side(yaw);
+    const k = this._street(yaw);
+    return [lerp(this.basePitch, mid - this.flat * 0.07, k), lerp(lo, low, k), hi];
   }
 
-  get turned() { return Math.abs(this.yawGoal) > 0.03 || Math.abs(this.tiltGoal) > 0.03; }
+  // 玩家調整視角；yaw 為正是往左看，tilt 是相對於預設俯角的增減
+  orbit(yaw, tilt) {
+    this.yawGoal = clamp(yaw, -STREET[this.layoutName].right.max, STREET[this.layoutName].left.max);
+    const [mid, lo, hi] = this._pitches(this.yawGoal);
+    this.tiltGoal = clamp(mid + tilt, lo, hi) - mid;
+    this._panTo(this.panGoal);
+  }
+
+  home() {
+    this.yawGoal = this.tiltGoal = 0;
+    this.nearGoal = 1;
+    this.panGoal.set(0, 0, 0);
+  }
+
+  get turned() { return Math.abs(this.yawGoal) > 0.03 || Math.abs(this.tiltGoal) > 0.03 || this.nearGoal < 0.98; }
+
+  // 縮放到某個比例時的鏡頭：放得越大，畫面中心越接近可視範圍的正中央。
+  // 鏡頭靠近東側行道樹時抬高到樹冠以上，畫面才不會被樹葉塞滿
+  _view(near, pan) {
+    const f = this.fit;
+    const dist = f.dist * near;
+    const low = lerp(LOWEST, 8.5, clamp01((pan.x + Math.sin(this.yaw) * dist * 0.8 - 8) / 3));
+    return { dist, pitch: Math.max(this.pitch, Math.asin(Math.min(0.95, Math.max(0, low - pan.y) / dist))), sx: lerp(f.cx, f.sx, near), sy: lerp(f.cy, f.sy, near) };
+  }
+
+  // 穿過螢幕上一點的視線：o 是鏡頭位置（相對於畫面中心），d 是方向
+  _ray(x, y, near) {
+    const { dist, pitch, sx, sy } = this._view(near, this.panGoal);
+    const t = Math.tan(T.MathUtils.degToRad(this.fit.fov) / 2);
+    const a = ((x / this.w) * 2 - 1 - sx) * t * (this.w / this.h);
+    const b = (1 - (y / this.h) * 2 - sy) * t;
+    const [sp, cp, sw, cw] = [Math.sin(pitch), Math.cos(pitch), Math.sin(this.yaw), Math.cos(this.yaw)];
+    return { o: V(sw * cp, sp, cw * cp).multiplyScalar(dist), d: V(a * cw - sw * cp - b * sw * sp, b * cp - sp, -a * sw - cw * cp - b * cw * sp) };
+  }
+
+  // 平移範圍隨放大倍率增加；全景時固定在正中央。轉到兩側時可以一路移到商家門口，也能往上看招牌
+  _panTo({ x, y, z }) {
+    const { L, fit } = this;
+    const k = 1 - this.nearGoal;
+    const r = this._street(this.yawGoal);
+    const c = fit ? fit.target.z : 0;
+    const wide = lerp(L.half, SHOPS, r);
+    const g = this.panGoal.set(clamp(x, -(this.yawGoal > 0 ? wide : L.half) * k, (this.yawGoal > 0 ? L.half : wide) * k), clamp(y, 0, 9 * r * k), clamp(z, (L.far - c - 14 * r) * k, (L.near - c) * k));
+    if (!fit || k < 0.02) return;
+    // 鏡頭與畫面中心之間不能隔著街角大樓：往街心或往南挪，取移動較少的一邊
+    const { dist, pitch } = this._view(this.nearGoal, g);
+    const ox = Math.sin(this.yawGoal) * Math.cos(pitch) * dist;
+    const oz = Math.cos(this.yawGoal) * Math.cos(pitch) * dist;
+    const s = Math.sign(ox);
+    const over = s * (g.x + ox) - (SHOPS - 1);
+    const lack = CORNER - (c + g.z + oz * (1 - over / Math.abs(ox)));
+    if (over > 0 && lack > 0) { if (over < lack) g.x -= s * over; else g.z += lack; }
+  }
+
+  // 抓住螢幕上的一點：通常是地面，看向兩側時也可能是商家的立面。之後 zoom() 讓這一點跟著手指走。
+  // 接近地平線時改抓近一點的位置，畫面才不會暴衝
+  grab(x, y) {
+    const { o, d } = this._ray(x, y, this.nearGoal);
+    const c = o.add(this.fit.target).add(this.panGoal);
+    const wall = ((this.yawGoal > 0 ? -SHOPS : SHOPS) - c.x) / d.x;
+    let t = c.y / Math.max(0.2, -d.y);
+    const shop = this._street(this.yawGoal) > 0.2 && wall > 0 && wall < c.y / Math.max(1e-3, -d.y) && c.z + d.z * wall < CORNER;
+    if (shop) t = wall;
+    return { at: c.addScaledVector(d, t), t, near: this.nearGoal, shop };
+  }
+
+  zoom(grip, x, y, scale) {
+    const near = this.nearGoal = clamp(grip.near / scale, 1 / ZOOM, 1);
+    const { o, d } = this._ray(x, y, near);
+    const t = grip.shop ? grip.t * near / grip.near : (o.y + this.panGoal.y) / Math.max(0.2, -d.y);
+    const p = grip.at.clone().addScaledVector(d, -t).sub(o).sub(this.fit.target);
+    if (!grip.shop) p.y = this.panGoal.y;
+    this._panTo(p);
+  }
+
+  // 放大時選到畫面外的傷患：把畫面移過去
+  follow(id) {
+    const e = this.pats.get(id);
+    if (!e || this.nearGoal > 0.98) return;
+    const { x, y } = this.screenPos(e);
+    const { top, bottom } = this.insets;
+    if (x > 40 && x < this.w - 40 && y > top + 50 && y < this.h - bottom - 30) return;
+    this._panTo(V(e.pos.x - this.fit.target.x, 0, e.pos.z - this.fit.target.z));
+  }
 
   _place(dist, yaw, pitch, target) {
     const cp = Math.cos(pitch);
@@ -1005,8 +1112,12 @@ export class World {
     // 畫面越扁，鏡頭壓得越低，場景才不會縮得太小
     const flat = (this.w - left - right) / Math.max(1, this.h - top - bottom);
     this.basePitch = L.pitch - Math.max(0, Math.min(0.26, (flat - 2) * 0.2));
-    const [low, high] = PITCH[this.layoutName];
-    this.pitch = Math.max(low, Math.min(high, this.basePitch + this.tilt));
+    this.flat = clamp01(flat - 2);
+    const turn = this._street(this.yaw);
+    const side = this._side(this.yaw);
+    const [mid, low, high] = this._pitches(this.yaw);
+    this.pitch = clamp(mid + this.tilt, low, high);
+    const fov = this.camera.fov = lerp(FOV, side.fov, turn);
     const q = V();
     const measure = (d, set = pts, yaw = 0) => {
       this.camera.updateProjectionMatrix();
@@ -1043,9 +1154,9 @@ export class World {
       dist = Math.max(dist, nearest(mats, this.yaw));
       const b = measure(dist, mats, this.yaw);
       sx = Math.max(safe.x0 - b.x0, Math.min(safe.x1 - b.x1, sx));
-      sy = Math.max(safe.y0 - b.y0, Math.min(safe.y1 - b.y1, sy));
+      sy = lerp(Math.max(safe.y0 - b.y0, Math.min(safe.y1 - b.y1, sy)), safe.y0 - b.y0, turn * lerp(side.drop, 1, this.flat));      // 看向街景時地墊移到下方，上方留給店面
     }
-    this.fit = { dist, target, sx, sy };
+    this.fit = { dist, target, sx, sy, fov, cx: (safe.x0 + safe.x1) / 2, cy: (safe.y0 + safe.y1) / 2 };
     this._fitted = true;
   }
 
@@ -1065,24 +1176,29 @@ export class World {
       this.yaw += (this.yawGoal - this.yaw) * k;
       this._fitted = false;
     }
-    if (!this._fitted) this._fit();
+    if (!this._fitted) { this._fit(); this._panTo(this.panGoal); }
+    const kz = 1 - Math.exp(-dt * 14);
+    this.near += (this.nearGoal - this.near) * kz;
+    this.pan.lerp(this.panGoal, kz);
     const f = this.fit;
+    const v = this._view(this.near, this.pan);
     const want = this.menuMode ? 1 : 0;
     this.menuK = this.menuK === undefined ? want : this.menuK + (want - this.menuK) * (1 - Math.exp(-dt * 2.2));
     const m = ease(this.menuK);
     const M = this.L.menu;
     const sway = Math.sin(this.time * 0.09) * 0.16;
     const yaw = this.yaw * (1 - m) + (M.yaw + sway) * m;
-    const pitch = this.pitch * (1 - m) + (M.pitch + Math.sin(this.time * 0.07 + 1) * 0.02) * m;
-    const t = V(...M.t).multiplyScalar(m).addScaledVector(f.target, 1 - m);
-    const far = f.dist * (1 - m) + M.dist * m;
+    const pitch = v.pitch * (1 - m) + (M.pitch + Math.sin(this.time * 0.07 + 1) * 0.02) * m;
+    const t = V(...M.t).multiplyScalar(m).addScaledVector(f.target, 1 - m).addScaledVector(this.pan, 1 - m);
+    const far = v.dist * (1 - m) + M.dist * m;
     this.scene.fog.near = this.look.fogNear + far - 30;
     this.scene.fog.far = this.look.fogFar + far - 30;
+    this.camera.fov = lerp(f.fov, FOV, m);
     this.camera.updateProjectionMatrix();
-    this._place(f.dist * (1 - m) + M.dist * m, yaw, pitch, t);
+    this._place(far, yaw, pitch, t);
     const e = this.camera.projectionMatrix.elements;
-    e[8] -= f.sx * (1 - m) + (M.shift || 0) * m;
-    e[9] -= f.sy * (1 - m);
+    e[8] -= v.sx * (1 - m) + (M.shift || 0) * m;
+    e[9] -= v.sy * (1 - m);
     this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
   }
 

@@ -414,14 +414,19 @@ export class Stage {
     const all = Object.entries(at).flatMap(([k, l]) => l.map((m) => ({ k, m, d: Math.hypot(m.elements[12], m.elements[14] + 6) }))).filter((q) => q.d < 130).sort((a, b) => a.d - b.d);
     const cell = (x, y, w, h) => [[x, y + h], [x + w, y + h], [x + w, y], [x, y]].map(([a, b]) => [a / 2048, b / 2048]);
     let iv = 0;
-    all.forEach(({ k, m }, i) => {
+    all.forEach(({ k, m }, i) => {                     // 由近到遠；最近的幾家只出現一次，遠處才重複使用
       const w = W[k] - 0.3;
-      const s = i % 32;
+      const s = i < 32 ? i : i - 28;
       const on = (i * 7) % 11 < 2 ? 0.05 : 0.55 + ((i * 13) % 7) * 0.08;             // 有的店已打烊
       quad(m, new T.Vector3(0, 4.06, 0.150), new T.Vector3(1, 0, 0), w, w * 0.22, cell((s % 4) * 512 + 3, Math.floor(s / 4) * 114 + 2, 506, 110), on);
       if (!VB[k]) return;
       const [side, z, vw, vh] = VB[k];
-      const j = iv++ % 34;
+      const j = iv < 33 ? iv : iv - 29;
+      iv++;
+      if (i === 3) {                                   // 彩蛋：「純按摩」的布簾，以及旁邊牆上的小廣告
+        for (let a = 0; a < 4; a++) quad(m, new T.Vector3((a - 1.5) * (W[k] - 0.6) / 4, 1.46, -3.52), new T.Vector3(1, 0, 0), (W[k] - 0.6) / 4, 2.88, cell(1922, 1820, 116, 222), 1.7);
+        quad(m, new T.Vector3(-2.75, 2.32, 0.05), new T.Vector3(1, 0.035, 0), 0.62, 1.7, cell(1921, 1483, 118, 328), 0);
+      }
       const c = cell((j % 17) * 120 + 3, 920 + Math.floor(j / 17) * 562, 114, 556);
       const o2 = (iv * 5) % 9 < 2 ? 0.05 : 0.6 + ((iv * 11) % 6) * 0.09;
       for (const f of [-1, 1]) quad(m, new T.Vector3(side * (W[k] / 2 - 0.35) + f * 0.119, 4.7 + z, 0.12 + vw / 2), new T.Vector3(0, 0, -f), vw, vh, c, o2);
@@ -437,12 +442,14 @@ export class Stage {
       s.uniforms.uSign = this.uSign;
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLit; varying float vLit;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit=aLit;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSign; varying float vLit;')
-        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*uSign*vLit*.75;');
+        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*(vLit>1.5?vLit-1.5:uSign*vLit*.75);');
     };
     mat.customProgramCacheKey = () => 'sign';
     const o = new T.Mesh(g, mat);
     o.receiveShadow = true;
     this.root.add(o);
+    // 街角側牆的排水管，遮住兩棟街屋相接的縫
+    this.inst(new T.CylinderGeometry(0.075, 0.075, 3.7, 10).translate(0, 1.85, 0), new T.MeshStandardMaterial({ color: '#8b8d88', roughness: 0.6 }), [M4(17.03, 0.16, -4.85, 0), M4(-17.03, 0.16, -4.85, 0)], { cast: false });
   }
 
   _street() {

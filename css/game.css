@@ -125,7 +125,7 @@ body[data-screen="brief"] #brief, body[data-screen="debrief"] #debrief, body[dat
 /* ---------- 遊戲中 ---------- */
 body[data-screen="play"] #hud { display: block; pointer-events: none; }
 #hud button, #dock { pointer-events: auto; }
-#hud { color: var(--on); }
+#hud { color: var(--on); touch-action: none; }
 #top {
   position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
   width: min(1120px, calc(100% - 2 * var(--pad))); display: grid; grid-template-columns: auto minmax(0, 1.5fr) minmax(0, 1fr) auto;

@@ -23,37 +23,67 @@ class Audio {
   }
 
   init() {
-    if (!this.ctx) {
-      const C = window.AudioContext || window.webkitAudioContext;
-      if (!C) return;
-      this.ctx = new C();
-      this.out = this.ctx.createGain();
-      this.out.gain.value = this.on ? 0.8 : 0;
-      this.out.connect(this.ctx.destination);
-      this.soft = this.ctx.createBiquadFilter();        // 暫停時把配樂悶住
-      this.soft.type = 'lowpass';
-      this.soft.frequency.value = 18000;
-      this.bed = this.ctx.createGain();                 // 開關與淡入淡出
-      this.bed.gain.value = 0;
-      this.dip = this.ctx.createGain();                 // 重要音效響起時讓路
-      this.soft.connect(this.bed).connect(this.dip).connect(this.out);
-      this.load('theme').then(() => this.load('play'));
-    }
+    if (!this.ctx && !this.build()) return;
     this.wake();
   }
 
-  wake() { if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); }
+  build() {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return false;
+    this.session();
+    this.ctx = new C();
+    this.out = this.ctx.createGain();
+    this.out.gain.value = this.on ? 0.8 : 0;
+    this.out.connect(this.ctx.destination);
+    this.soft = this.ctx.createBiquadFilter();        // 暫停時把配樂悶住
+    this.soft.type = 'lowpass';
+    this.soft.frequency.value = 18000;
+    this.bed = this.ctx.createGain();                 // 開關與淡入淡出
+    this.bed.gain.value = 0;
+    this.dip = this.ctx.createGain();                 // 重要音效響起時讓路
+    this.soft.connect(this.bed).connect(this.dip).connect(this.out);
+    if (!this.loading) this.loading = this.load('theme').then(() => this.load('play'));
+    return true;
+  }
+
+  // iPhone 切到靜音時，網頁合成的聲音預設會一起被關掉；宣告為「播放」才會出聲。
+  // 玩家在遊戲裡關掉聲音後改回一般類型，不妨礙其他 App 的聲音
+  session() { try { if (navigator.audioSession) navigator.audioSession.type = this.on ? 'playback' : 'ambient'; } catch { /* 舊版瀏覽器 */ } }
+
+  // byUser：由玩家的點擊觸發。從其他 App 跳轉過來時，iPhone 偶爾會讓聲音停在無法恢復的狀態：
+  // 點過之後時間仍沒有前進，就在下一次點擊時重建
+  wake(byUser = false) {
+    if (!this.ctx) return;
+    if (byUser && this.stuck) this.renew();
+    const c = this.ctx;
+    if (c.state !== 'running') c.resume().catch(() => {});
+    if (!byUser || this.probe) return;
+    const t = c.currentTime;
+    this.probe = setTimeout(() => { this.probe = 0; this.stuck = !document.hidden && this.ctx === c && c.currentTime === t; }, 1500);
+  }
+
+  renew() {
+    const old = this.ctx;
+    this.stuck = false;
+    this.now = null;
+    this.build();
+    old.close().catch(() => {});
+    this.music(this.want);
+  }
+
   sleep() { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {}); }
 
   // ---------------------------------------------------------------- 配樂
   // 下載失敗時照常遊玩，只是沒有配樂
   async load(name) {
     try {
+      const D = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const dec = new D(1, 1, this.ctx.sampleRate);     // 解碼不經過播放用的裝置，重建後仍可沿用
       this.bufs[name] = await Promise.all(SETS[name].files.map(async (k) => {
         const res = await fetch(new URL(`../assets/music_${k}.mp3`, import.meta.url));
         if (!res.ok) throw new Error(`music ${res.status}`);
         const raw = await res.arrayBuffer();
-        return new Promise((ok, no) => { this.ctx.decodeAudioData(raw, ok, no); });
+        return new Promise((ok, no) => { dec.decodeAudioData(raw, ok, no); });
       }));
       if (this.want === name) this.music(name);
     } catch (err) { console.warn('配樂未載入', err); }
@@ -141,6 +171,7 @@ class Audio {
   toggle() {
     this.on = !this.on;
     if (this.out) this.out.gain.value = this.on ? 0.8 : 0;
+    this.session();
     try { localStorage.setItem('mci3d_sound', this.on ? 'on' : 'off'); } catch { /* 略 */ }
     return this.on;
   }

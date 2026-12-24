@@ -224,7 +224,9 @@ function pickNext(sev) {
   if (!list.length) return;
   const at = list.findIndex((p) => p.id === selected);
   audio.select();
-  select(list[(at + 1) % list.length].id);
+  const { id } = list[(at + 1) % list.length];
+  select(id);
+  world.follow(id);
 }
 
 const stock = (d) => `現場還有 ${d.carsLeft} 台車${d.soon ? `，${d.soon} 台即將到場` : ''}`;
@@ -259,7 +261,7 @@ function act() {
 
 // 視角偏離預設時才出現「回正」按鈕
 function showView() { $('btn-view').hidden = !world.turned; }
-function resetView() { world.orbit(0, 0); showView(); }
+function resetView() { world.home(); showView(); }
 
 function setPaused(v) {
   if (mode !== 'play' && mode !== 'count') return;
@@ -452,12 +454,33 @@ function bindInput() {
     show('records');
   };
 
-  // 點選傷患；左右拖曳轉動視角，上下拖曳調整俯角
+  // 單指：點選傷患，左右拖曳轉動視角，上下拖曳調整俯角。兩指：張合縮放，同時移動可平移
   const cv = $('stage');
+  const live = () => mode === 'play' || mode === 'count';
+  const touch = new Map();
   let down = null;
-  cv.addEventListener('pointerdown', (e) => { if (e.isPrimary) down = { x: e.clientX, y: e.clientY, drag: false }; });
+  let pinch = null;
+  const spread = () => { const [a, b] = [...touch.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) }; };
+  cv.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    if (e.isPrimary) touch.clear();
+    touch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    down = touch.size === 1 ? { x: e.clientX, y: e.clientY, drag: false } : null;
+    pinch = null;
+    if (touch.size === 2 && live()) { const m = spread(); pinch = { ...m, grip: world.grab(m.x, m.y) }; }
+  });
   addEventListener('pointermove', (e) => {
-    if (!down || !e.isPrimary || (mode !== 'play' && mode !== 'count')) return;
+    const p = touch.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (!live()) return;
+    if (pinch) {
+      const m = spread();
+      world.zoom(pinch.grip, m.x, m.y, m.d / pinch.d);
+      showView();
+      return;
+    }
+    if (!down) return;
     if (!down.drag) {
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 14) return;
       down = { x: e.clientX, y: e.clientY, drag: true, yaw: world.yawGoal, tilt: world.tiltGoal };     // 從這裡起算，畫面才不會跳一下
@@ -465,16 +488,32 @@ function bindInput() {
     world.orbit(down.yaw - (e.clientX - down.x) * 0.0022, down.tilt + (e.clientY - down.y) * 0.003);
     showView();
   });
-  addEventListener('pointercancel', () => { down = null; });
-  addEventListener('pointerup', (e) => {
-    if (!e.isPrimary) return;
-    if (down && !down.drag && e.target === cv && mode === 'play' && !paused) {
+  const lift = (e) => {
+    if (!touch.delete(e.pointerId)) return;
+    if (down && !down.drag && e.type === 'pointerup' && e.target === cv && mode === 'play' && !paused) {
       const id = world.pick(e.clientX, e.clientY);
       if (id !== null && id !== selected) audio.select();
       select(id);
     }
-    down = null;
-  });
+    down = pinch = null;                // 縮放後先離開一指時，留著的那一指不會誤轉畫面，也不會誤選傷患
+  };
+  addEventListener('pointerup', lift);
+  addEventListener('pointercancel', lift);
+  // 電腦：滾輪，或觸控板兩指張合（Chrome、Edge、Firefox 會送出帶 ctrlKey 的滾輪事件，Safari 則是 gesture 事件）
+  const zoomAt = (x, y, k) => { world.zoom(world.grab(x, y), x, y, k); showView(); };
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (!live() || paused) return;
+    const dy = Math.max(-160, Math.min(160, e.deltaY * (e.deltaMode === 1 ? 16 : 1)));
+    zoomAt(e.clientX, e.clientY, Math.exp(-dy * (e.ctrlKey ? 0.012 : 0.0016)));
+  }, { passive: false });
+  let scale0 = 1;
+  for (const k of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(k, (e) => {
+    if (!live()) return;                // 說明頁與檢討頁仍可用瀏覽器本身的放大功能
+    e.preventDefault();
+    if (k === 'gesturechange' && !touch.size && !paused && e.target === cv) zoomAt(e.clientX, e.clientY, e.scale / scale0);
+    scale0 = k === 'gesturestart' ? 1 : e.scale;
+  }, { passive: false });
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
@@ -492,19 +531,31 @@ function bindInput() {
       if (!$('btn-act').disabled) act(); else audio.error();
     }
   });
-  addEventListener('resize', () => {
-    world.resize();
-    if (sim) measureInsets();
-    if (mode === 'done' && $('plot')) drawPlot($('plot'), sim);
-  });
+  addEventListener('resize', refit);
+  new ResizeObserver(checkSize).observe(cv);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { if (mode === 'play') setPaused(true); audio.sleep(); } else audio.wake();
   });
-  for (const k of ['pointerdown', 'click', 'keydown']) addEventListener(k, () => audio.wake(), true);       // iPhone 接完電話後也要再碰一下畫面才能恢復聲音
+  for (const k of ['pointerdown', 'click', 'keydown']) addEventListener(k, (e) => audio.wake(e.isTrusted), true);       // iPhone 接完電話後也要再碰一下畫面才能恢復聲音
+}
+
+function refit() {
+  world.resize();
+  if (sim) measureInsets();
+  showView();
+  if (mode === 'done' && $('plot')) drawPlot($('plot'), sim);
+}
+
+// 手機從其他 App 跳轉過來、轉向或收合網址列時，resize 通知可能漏掉，或在版面更新前就送出，
+// 因此直接比對畫布的實際大小，不一致就重算；否則畫面會被拉長，鏡頭也會退得太遠
+function checkSize() {
+  const { clientWidth: w, clientHeight: h } = $('stage');
+  if (w && h && (w !== world.w || h !== world.h)) refit();
 }
 
 // ---------------------------------------------------------------- 主迴圈
 let last = 0;
+let frames = 0;
 let hudT = 0;
 let lastCount = 0;
 
@@ -530,6 +581,7 @@ function frame(now) {
   const raw = (now - last) / 1000;
   last = now;
   const dt = Math.min(raw, 0.1);
+  if (++frames % 20 === 0) checkSize();
   if (!paused) { advance(dt); world.update(dt); }
   world.render();
   if (raw < 0.25) world.tune(raw * 1000);
