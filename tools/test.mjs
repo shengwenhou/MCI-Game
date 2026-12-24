@@ -321,6 +321,64 @@ await group('真實規則引擎的成績不會被拒收', async () => {
   check('等級分界與 js/scoring.js 相同', cut(SCRIPT), cut(text('js/scoring.js')));
 });
 
+await group('分享成績：截圖時機、說明文字與貼文', async () => {
+  const { Sim } = await load('js/sim.js');
+  const { score } = await load('js/scoring.js');
+  const { Shutter, caption, postText, SITE } = await load('js/share.js');
+  const bot = (s) => ['red', 'yellow', 'green'].flatMap((k) => s.onMat(k)).find((p) => s.isReady(p));
+  // 以替身畫布跑完一局；look：畫面上看得到的車
+  const play = (level, seed, pick, look) => {
+    globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) };
+    const s = new Sim(level, seed);
+    const shutter = new Shutter(s);
+    const taken = [];
+    const step = () => { const key = shutter.due(0.05, () => look(s)); if (key) { shutter.take(key, { width: 8, height: 6 }, { top: 0, bottom: 0 }); taken.push({ key, t: s.t, view: shutter.view }); } };
+    for (let next = 1; !s.over;) {
+      s.update(0.05);
+      const p = s.t >= next && s.parked.length ? pick(s) : null;
+      if (p) { s.dispatch(p.id); next = s.t + 2.2; }
+      step();
+    }
+    return { s, shutter, taken, step, r: score(s) };
+  };
+  const clear = () => ({ coming: 1, others: 0, boarding: 0 });
+
+  const a = play(LEVELS.hard, 11, bot, clear);
+  check('困難級：等到車與最後一秒都有留影', Object.keys(a.shutter.shots).sort(), ['end', 'wait']);
+  const easy = [1, 2, 3, 4].map((seed) => play(LEVELS.easy, seed, bot, clear).shutter.shots.wait);
+  check('還有車可派時，不能算「等到車」', [a.shutter.shots.wait, ...easy].filter((x) => x.view && x.cars).length, 0);
+  check('時間到的那張在結束前 1 秒', Math.round(a.shutter.shots.end.t), 269);
+  check('說明文字：畫面上沒有其他車', caption('wait', a.shutter.shots.wait)[0].endsWith('車全派出去了，終於等到一台'), true);
+
+  // 畫面上其他車越少越優先：先看到 3 台，後來只剩 1 台，之後又變多
+  let n = 0;
+  const b = play(LEVELS.hard, 11, bot, () => { n++; return { coming: 1, others: n < 40 ? 3 : n < 80 ? 1 : 5, boarding: 0 }; });
+  check('留下其他車最少的那一張', b.shutter.shots.wait.view.others, 1);
+  check('說明文字：照畫面上的車數寫', caption('wait', b.shutter.shots.wait)[0].includes('1 台正要離開'), true);
+
+  const c = play(LEVELS.easy, 3, () => null, clear);
+  check('整局沒有派車：只留最後一秒', Object.keys(c.shutter.shots), ['end']);
+
+  // 提早結束：先拍一張，等最後一批上車後再補拍一次，之後不再重拍
+  let boarding = 3;
+  const cover = (s) => { for (const p of s.onMat('black')) s.cover(p.id); return bot(s); };
+  const d = play(LEVELS.easy, 3, cover, () => ({ coming: 0, others: 0, boarding }));
+  check('這一局提早結束', d.s.t < 269, true);
+  for (let i = 0; i < 40; i++) d.step();
+  check('還在上車時照實說明', caption('end', d.shutter.shots.end)[1], '最後一批傷患正在上車');
+  boarding = 0;
+  for (let i = 0; i < 40; i++) d.step();
+  check('全部上車後補拍', [caption('end', d.shutter.shots.end)[1], d.taken.filter((x) => x.key === 'end').length], ['紅黃綠都已離開現場', 2]);
+
+  await browser(GAME, '?class=EMT115A');
+  const good = postText(a.s, { ...a.r, grade: 'A', total: 90, died: 2 }, LEVELS.hard);
+  const poor = postText(a.s, { ...a.r, grade: 'D', total: 30, died: 9 }, LEVELS.hard);
+  check('貼文網址是正式網址，不帶課程代碼', [new URL(SITE).hostname, [good, poor].every((x) => x.includes(SITE) && !/class=|EMT115A/.test(x))], [GAME, true]);
+  check('貼文帶入等級、分數與難度', ['A（90 分）', '難度：困難', '#大量傷患後送訓練'].filter((x) => !good.includes(x)), []);
+  check('成績不理想時不提死亡人數', [good.includes('死亡 2 名'), poor.includes('死亡 9 名')], [true, false]);
+  check('分享程式不對外連線，也不載入 Facebook 的程式', text('js/share.js').match(/\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|connect\.facebook|import\(/g), null);
+});
+
 const PAGE = text('index.html');
 const [, V] = text('js/three.js').match(/const V = '([\d.]+)'/);
 const SOURCES = [...text('js/three.js').matchAll(/`(https:[^`]+)`/g)].map((m) => m[1].replace('${V}', V));

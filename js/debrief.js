@@ -97,6 +97,7 @@ export function renderDebrief(root, sim, r, level) {
     <p class="takeaway">${TAKEAWAY[level.key]}</p>
     <div class="actions pinned">
       <button type="button" class="btn primary" data-again>再玩一次</button>
+      <button type="button" class="btn" data-post>分享成績</button>
       <button type="button" class="btn" data-home>換難度</button>
       <button type="button" class="btn" data-save>下載紀錄</button>
     </div>`;

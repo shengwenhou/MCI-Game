@@ -23,6 +23,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return None
         return super().send_head()
 
+    def end_headers(self):
+        # 每次都向伺服器確認有沒有新版；否則手機可能混用暫存的舊檔，看不到剛改好的內容
+        self.send_header('Cache-Control', 'no-cache')
+        super().end_headers()
+
     def list_directory(self, path):
         self.send_error(404)
         return None

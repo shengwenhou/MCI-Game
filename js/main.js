@@ -5,6 +5,7 @@ import { score } from './scoring.js';
 import { audio } from './audio.js';
 import { bindNotice, gameEnded, gameStarted } from './collect.js';
 import { renderDebrief, drawPlot, saveRecord, loadRecords, downloadRecord, recordDay, mmss, SEV } from './debrief.js';
+import { Shutter, openShare } from './share.js';
 
 const $ = (id) => document.getElementById(id);
 const SEVS = ['red', 'yellow', 'green', 'black'];
@@ -28,6 +29,7 @@ let paused = false;
 let selected = null;
 let result = null;
 let record = null;
+let shutter = null;     // 這一局自動留下的畫面，供分享成績使用
 let demo = null;
 let countT = 0;
 
@@ -35,7 +37,7 @@ let countT = 0;
 function show(name) {
   document.body.dataset.screen = name;
   const el = { title: $('btn-enter'), brief: $('btn-go'), debrief: $('debrief-body') }[name];
-  if (name === 'debrief') $('debrief').scrollTop = 0;
+  if (name === 'debrief' || name === 'share') $(name).scrollTop = 0;
   if (el && el.focus) el.focus({ preventScroll: true });
 }
 
@@ -49,6 +51,7 @@ function goMenu() {
   $('count').innerHTML = '';
   select(null);
   sim = null;
+  shutter = null;
   renderLevels();
   startDemo();
   show('menu');
@@ -105,6 +108,7 @@ function startGame(seed) {
   result = null;
   sim = new Sim(level, seed ?? Math.floor(Math.random() * 1e9));
   gameStarted(level);
+  shutter = new Shutter(sim);
   world.bind(sim, level);
   world.menuMode = false;
   resetView();
@@ -427,6 +431,8 @@ function bindInput() {
     if (t.dataset.level) { audio.init(); audio.select(); openBrief(t.dataset.level); } else if ('home' in t.dataset) goMenu();
     else if ('again' in t.dataset) startGame();
     else if ('save' in t.dataset) downloadRecord(record);
+    else if ('post' in t.dataset) { settle(); show('share'); openShare($('share-body'), sim, result, level, shutter); }
+    else if ('back' in t.dataset) { show('debrief'); drawPlot($('plot'), sim); }
     else if (t.dataset.sev && mode === 'play' && !paused) pickNext(t.dataset.sev);
     else if (t.dataset.rec) downloadRecord(loadRecords()[Number(t.dataset.rec)]);
   });
@@ -586,7 +592,28 @@ function frame(now) {
   if (++frames % 20 === 0) checkSize();
   if (!paused) { advance(dt); world.update(dt); }
   world.render();
+  if (!paused) shoot(dt);
   if (raw < 0.25) world.tune(raw * 1000);
+}
+
+// 提早結束時，規則上已全部送出，畫面卻可能還在上車：分享前快轉到最後一批上車，圖片才與成績一致
+function settle() {
+  const end = shutter.shots.end;
+  if (end && !(end.over && end.view.boarding)) return;
+  for (let i = 0; i < 2400 && world.fleet.inView(world.camera, { top: 0, bottom: 0 }).boarding; i++) world.update(0.05);
+  world.render();           // 手機的陰影隔格更新：先畫一次，拍的時候影子才對得上
+  shoot(1, false);
+}
+
+// 到了該留影的時刻，把剛畫好的 3D 畫面存一份；不含上下的操作面板
+function shoot(dt, fresh = true) {
+  if (!shutter || (mode !== 'play' && mode !== 'done')) return;
+  // 裁掉被面板蓋住的上緣；直式畫面的下緣多半是空的路面，也裁掉一些
+  const crop = { top: world.insets.top / world.h, bottom: world.w > world.h ? 0 : (world.insets.bottom * 0.5) / world.h };
+  const key = shutter.due(dt, () => world.fleet.inView(world.camera, crop));
+  if (!key) return;
+  if (!fresh) world.render();
+  shutter.take(key, $('stage'), crop);
 }
 
 (async function boot() {
@@ -623,7 +650,7 @@ function frame(now) {
       run(to, policy) {
         let next = sim.t;
         while (mode !== 'done' && sim.t < to) {
-          advance(0.05); world.update(0.05);
+          advance(0.05); world.update(0.05); shoot(0.05, false);
           if (policy && mode === 'play' && sim.t >= next && sim.parked.length) {
             const o = policy(sim);           // 回傳傷患，或 { p, share: true } 表示共乘
             if (o) { select((o.p || o).id); dispatch(!!o.share); next = sim.t + 2.2; }

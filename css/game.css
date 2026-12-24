@@ -95,7 +95,7 @@ body[data-screen="title"] :is(.menu-copy p, .levels, .menu-links, #menu-mute) { 
 
 /* ---------- 紙板式面板 ---------- */
 .sheet-wrap { background: rgb(12 20 28 / .5); overflow: auto; padding: 20px 14px; -webkit-overflow-scrolling: touch; }
-body[data-screen="brief"] #brief, body[data-screen="debrief"] #debrief, body[data-screen="records"] #records { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; }
+body[data-screen="brief"] #brief, body[data-screen="debrief"] #debrief, body[data-screen="records"] #records, body[data-screen="share"] #share { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; }
 .sheet { width: min(620px, 100%); background: var(--board); border-radius: 12px; box-shadow: var(--shadow); padding: clamp(20px, 4vw, 34px); }
 .sheet.wide { width: min(940px, 100%); }
 .sheet.small { width: min(360px, 100%); }
@@ -250,6 +250,19 @@ details summary { cursor: pointer; font-weight: 700; padding: 12px 0 4px; }
 .pinned { position: sticky; bottom: -20px; margin: 18px calc(-1 * clamp(20px, 4vw, 34px)) calc(-1 * clamp(20px, 4vw, 34px)); padding: 12px clamp(20px, 4vw, 34px) 14px; background: var(--board); border-top: 1.5px solid var(--rule); border-radius: 0 0 12px 12px; }
 .rec { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1.5px solid var(--rule); }
 .rec b { font-weight: 900; }
+a.btn { display: inline-grid; place-items: center; color: inherit; text-decoration: none; }
+
+/* ---------- 分享成績 ---------- */
+.picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
+.picks figure { display: grid; grid-template-rows: 1fr auto; gap: 6px; cursor: pointer; }
+.picks img { width: 100%; height: 100%; aspect-ratio: 4 / 5; object-fit: contain; border-radius: 6px; background: var(--board-2); -webkit-touch-callout: default; }
+.picks figcaption { font-weight: 700; }
+.pick { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 0; border: 0; background: none; font-weight: 700; text-align: left; line-height: 1.3; }
+.pick::before { content: ""; flex: 0 0 auto; width: 24px; height: 24px; border: 2px solid var(--ink-2); border-radius: 5px; background: center / 16px no-repeat; }
+.pick[aria-checked="true"]::before { border-color: var(--marker); background-color: var(--marker); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.picks figure:has([aria-checked="false"]) img { opacity: .38; }
+#post { display: block; width: 100%; margin-top: 8px; padding: 12px 14px; border: 1.5px solid var(--rule); border-radius: var(--r); background: #fff; color: var(--ink); font: 500 16px/1.65 "Noto Sans TC", "PingFang TC", sans-serif; resize: vertical; }
+.done { flex: 1 0 100%; padding: 8px 14px; border-radius: var(--r); background: #dcefe2; color: #12512b; font-weight: 700; }
 
 /* ---------- 手機直式 ---------- */
 /* 平板直式：只列下一台到場的車，讓出位置給人力 */
@@ -307,6 +320,10 @@ details summary { cursor: pointer; font-weight: 700; padding: 12px 0 4px; }
   .verdict { gap: 6px 16px; }
   .grade { font-size: 3.8rem; }
   .parts { grid-template-columns: 1fr; }
+  /* 圖片左右滑動，才看得清楚內容；底部按鈕維持一排 */
+  .picks { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 62%; overflow-x: auto; scroll-snap-type: x proximity; margin-right: calc(-1 * clamp(20px, 4vw, 34px)); padding-right: 20px; }
+  .picks figure { scroll-snap-align: start; }
+  .pinned { gap: 7px; } .pinned .btn { flex: 1 1 auto; padding: 8px 5px; font-size: .94rem; }
   th, td { padding: 6px 7px; font-size: .86rem; }
   .scroll:not(details .scroll) th { white-space: normal; }
 }

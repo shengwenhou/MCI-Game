@@ -121,6 +121,8 @@ export class Fleet {
   // 手機轉向時直接就定位，不演完未完成的動作
   _relayout(c) {
     if (c.job && c.patient) for (const e of [c.patient, ...c.riders]) e.mode = 'gone';
+    for (const [e, riders] of c.next) for (const x of [e, ...riders]) x.mode = 'gone';
+    c.next = [];
     c.job = null;
     c.riders = [];
     c.walkers = [];
@@ -146,7 +148,7 @@ export class Fleet {
   _car(car) {
     const c = {
       car, id: car.id, phase: 'none', busy: false, bay: null, legs: [], s: 0, v: 0, a: 0, x: 0, z: 0, h: 0, steer: 0, spin: hash(car.id) * 6,
-      pitch: 0, roll: 0, door: 0, wait: 0, bx: 0, rearZ: 0, rear: -1, st: null, job: null, patient: null, riders: [], walkers: [], call: false, clear: false, climb: null, order: 0, ph: hash(car.id + 5), lit: 1, gear: 0,
+      pitch: 0, roll: 0, door: 0, wait: 0, bx: 0, rearZ: 0, rear: -1, st: null, job: null, next: [], patient: null, riders: [], walkers: [], call: false, clear: false, climb: null, order: 0, ph: hash(car.id + 5), lit: 1, gear: 0,
     };
     this.cars.set(car.id, c);
     if (car.state === 'parked') { c.bay = this._free(c); this._settle(c); }
@@ -248,6 +250,11 @@ export class Fleet {
   // ------------------------------------------------------ 事件
   dispatch(car, e, riders = []) {
     const c = this.cars.get(car.id) || this._car(car);
+    // 畫面進度落後：前一位還沒載完或車還沒駛離，就先排隊，否則前一位會被留在地墊上
+    if (c.job || c.leaving || c.phase === 'leave') c.next.push([e, riders]); else this._begin(c, e, riders);
+  }
+
+  _begin(c, e, riders) {
     c.patient = e;
     c.riders = riders;
     c.call = c.clear = false;      // call：可以出發了；clear：車尾沒有擋住，可以上車
@@ -268,6 +275,24 @@ export class Fleet {
   ready(id) {
     const c = this.cars.get(id);
     return !!c && c.phase === 'parked' && !c.busy && !c.leaving;
+  }
+
+  // 留影用：畫面範圍內有幾台車。規則上已離開的車，畫面上可能還在上車或正駛離
+  // coming：正要進場且整台都已入鏡；others：其餘還看得到的車；boarding：還有傷患正在上車的車
+  inView(camera, { top, bottom }) {
+    const out = { coming: 0, others: 0, boarding: 0 };
+    const seen = (c, d) => {
+      const p = V(c.x + Math.sin(c.h) * d, 1, c.z + Math.cos(c.h) * d).project(camera);
+      return Math.abs(p.x) < 0.97 && p.y < 1 - top * 2 && p.y > -0.97 + bottom * 2;
+    };
+    for (const c of this.cars.values()) {
+      if (c.job || c.riders.length || c.next.length) out.boarding++;
+      if (c.phase === 'none') continue;
+      const rear = seen(c, RA - TAIL);
+      const front = seen(c, RA + TAIL);
+      if (c.phase === 'in' && c.car.state === 'arriving') { if (rear && front) out.coming++; } else if (rear || front) out.others++;
+    }
+    return out;
   }
 
   // 已派出但車還沒駛離
@@ -344,6 +369,7 @@ export class Fleet {
     const { w } = this;
     while (!this.sim.staff.some((s) => s.carId === c.id && w.crew.has(s.id))) yield;
     while (c.phase !== 'parked') yield;
+    while (c.door < 1) c.door = Math.min(1, c.door + (yield) / 0.55);
     const crew = this._crew(c);
     const { p } = e;
     const walks = p.sev === 'green' && e.pose !== 'lie';
@@ -600,6 +626,7 @@ export class Fleet {
       if (!c.job) c.started = false;
       c.walkers = c.walkers.filter((g) => !g.next(dt).done);
       if (c.phase === 'none') {
+        if (c.next.length && !c.job) this._begin(c, ...c.next.shift());
         // 有傷患在等這台車（畫面進度落後）就立刻進場
         const t = c.job ? 0 : car.state === 'enroute' ? car.timer - sim.t + 3.2 : car.state === 'away' && !car.recalled ? car.timer + 3.2 : car.state === 'arriving' ? car.timer : car.state === 'parked' ? 0 : 1e9;
         if (t < 14) {
@@ -616,7 +643,7 @@ export class Fleet {
         if (!c.legs.length) {
           this._parked(c);
           c.arrived = 0;
-          if (c.quit) this._leave(c);
+          if (c.quit && !c.job) this._leave(c);
         }
       } else if (c.phase === 'parked') {
         if (c.leaving) {
