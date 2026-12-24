@@ -8,25 +8,38 @@
  */
 
 const LEVELS = { easy: '簡單', medium: '中等', hard: '困難' };
+const REASONS = ['格式不符', '數值不合理', '超過頻率', '已滿', '程式錯誤'];
 const COLUMNS = {
   成績: ['時間', '難度', '總分', '等級', '重傷救治', '後送時機', '現場管理', '死亡人數', '過早送出的輕傷', '共乘車次', '車輛閒置秒數', '這台裝置第幾局', '這個難度第幾次', '課程代碼', '規則版本'],
   開始: ['時間', '難度', '這台裝置第幾局', '這個難度第幾次', '課程代碼', '規則版本'],
+  拒收: ['日期'].concat(REASONS),
 };
 const REPORT = '分布';
 const TEST = '測試';            // 本機試玩送來的資料，預設不列入統計
-const MAX_ROWS = 50000;         // 收件網址是公開的，設上限避免被灌爆
 
-// ---------------------------------------------------------------- 第一次使用時執行
+// 收件網址是公開的，以下限制用來避免被灌爆；「成績」與「開始」分開計算。
+// 依 2026-12-24 的實際流量訂定：一天約 19,000 筆，最忙的一小時平均每分鐘約 20 筆
+const MAX_ROWS = 200000;
+const LIMITS = [[300, 60], [40000, 86400]];     // [最多幾筆, 幾秒內]
+const FIRST_RULES = 'v2026.12.23';              // 開始收集成績時的規則版本，不會有更早的
+
+// ---------------------------------------------------------------- 第一次使用或更新程式後執行
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   ss.setSpreadsheetTimeZone('Asia/Taipei');
   Object.keys(COLUMNS).forEach((name) => {
-    if (ss.getSheetByName(name)) return;                    // 已有資料就不動它
-    const sh = ss.insertSheet(name);
-    sh.getRange(1, 1, 1, COLUMNS[name].length).setValues([COLUMNS[name]]).setFontWeight('bold').setBackground('#e6eaee');
-    sh.setFrozenRows(1);
-    sh.getRange('A2:A').setNumberFormat('yyyy/mm/dd hh:mm');
-    sh.setColumnWidth(1, 140);
+    const width = COLUMNS[name].length;
+    let sh = ss.getSheetByName(name);
+    if (!sh) {                                              // 已有資料就不動它
+      sh = ss.insertSheet(name);
+      sh.getRange(1, 1, 1, width).setValues([COLUMNS[name]]).setFontWeight('bold').setBackground('#e6eaee');
+      sh.setFrozenRows(1);
+      sh.getRange('A2:A').setNumberFormat(name === '拒收' ? 'yyyy/mm/dd' : 'yyyy/mm/dd hh:mm');
+      sh.setColumnWidth(1, 140);
+    }
+    // 試算表最多 1,000 萬格，右側空白的欄位也算在內，所以刪掉；您若在右側寫過東西就不刪
+    const extra = sh.getMaxColumns() - width;
+    if (extra > 0 && sh.getLastColumn() <= width) sh.deleteColumns(width + 1, extra);
   });
   buildReport(ss);
   const blank = ss.getSheets().find((sh) => /^(工作表1|Sheet1)$/.test(sh.getName()) && sh.getLastRow() === 0);
@@ -36,82 +49,173 @@ function setup() {
 // ---------------------------------------------------------------- 收件
 function doPost(e) {
   try {
-    const raw = (e && e.postData && e.postData.contents) || '';
-    if (!raw || raw.length > 1000) return reply('ignored');
-    const row = readRow(JSON.parse(raw));
-    if (!row) return reply('ignored');
+    const row = readRow(parse((e && e.postData && e.postData.contents) || ''));
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(row.tab);
-    if (!sh || sh.getLastRow() > MAX_ROWS) return reply('ignored');
+    if (!sh) throw new Error(`找不到「${row.tab}」工作表`);
+    checkRoom(sh);
     sh.appendRow([new Date()].concat(row.cells));
     return reply('ok');
   } catch (err) {
+    try { countRefusal(err); } catch (e2) { console.error(String(e2)); }
     return reply('ignored');
   }
 }
 
-// 用瀏覽器打開收件網址時顯示狀態，方便確認設定是否完成
+// 用瀏覽器打開收件網址時顯示狀態，方便確認設定是否完成。任何人都看得到這一頁，所以只顯示用量比例
 function doGet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const ready = ss && Object.keys(COLUMNS).every((name) => ss.getSheetByName(name));
-  return reply(ready ? '成績收件服務運作正常。' : '尚未完成設定：請回到 Apps Script 執行一次 setup。');
+  if (!ready) return reply('尚未完成設定：請回到 Apps Script 執行一次 setup。');
+  const used = Math.max(...['成績', '開始'].map((name) => (ss.getSheetByName(name).getLastRow() - 1) / MAX_ROWS));
+  if (used >= 1) return reply('資料已滿，目前不再收件。處理方式見設定步驟文件。');
+  return reply(`成績收件服務運作正常。資料已使用 ${Math.floor(used * 100)}%${used >= 0.8 ? '，請儘快備份並清除舊資料' : ''}。`);
 }
 
 function reply(text) { return ContentService.createTextOutput(text); }
 
+function refuse(reason) {
+  const err = new Error(reason);
+  err.reason = reason;
+  throw err;
+}
+
+// 已滿或短時間內太多就不收。直接看「往前數第幾筆是何時寫入的」，不必另外計數
+function checkRoom(sh) {
+  const last = sh.getLastRow();
+  if (last - 1 >= MAX_ROWS) refuse('已滿');
+  LIMITS.forEach(([max, seconds]) => {
+    if (last - 1 < max) return;
+    const age = Date.now() - Number(sh.getRange(last - max + 1, 1).getValue());
+    if (age < seconds * 1000) refuse('超過頻率');
+  });
+}
+
+// 每天一列，只記各種原因的筆數，不記內容。大量湧入時寧可少算，也不要拖慢正常收件
+function countRefusal(err) {
+  const reason = REASONS.includes(err.reason) ? err.reason : '程式錯誤';
+  if (reason === '程式錯誤') console.error(String(err));
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(200)) return;
+  try {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('拒收');
+    if (!sh) return;
+    const day = (d) => Utilities.formatDate(d, 'Asia/Taipei', 'yyyyMMdd');
+    const now = new Date();
+    let row = sh.getLastRow();
+    if (row < 2 || day(new Date(sh.getRange(row, 1).getValue())) !== day(now)) {
+      sh.appendRow([now].concat(REASONS.map(() => 0)));
+      row = sh.getLastRow();
+    }
+    const cell = sh.getRange(row, 2 + REASONS.indexOf(reason));
+    cell.setValue(Number(cell.getValue()) + 1);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function parse(raw) {
+  if (!raw || raw.length > 1000) refuse('格式不符');
+  try { return JSON.parse(raw); } catch (err) { return refuse('格式不符'); }
+}
+
 // 逐欄檢查，只收合理的數字與固定選項；不合格就整筆丟掉
 function readRow(d) {
-  if (!d || !Object.prototype.hasOwnProperty.call(LEVELS, d.level)) return null;
-  const int = (v, max) => { if (typeof v !== 'number' || v % 1 !== 0 || v < 0 || v > max) throw new Error('數值不合理'); return v; };
-  if (!/^(v[0-9.]{1,14}|測試)$/.test(d.v)) return null;
+  if (!d || !Object.prototype.hasOwnProperty.call(LEVELS, d.level) || (d.k !== 'start' && d.k !== 'end')) refuse('格式不符');
+  const int = (v, max) => {
+    if (typeof v !== 'number' || v % 1 !== 0 || v < 0 || v > max) refuse('數值不合理');
+    return v;
+  };
+  if (!isRules(d.v)) refuse('數值不合理');
   // 只留文字、數字、底線與連字號。前面加單引號，讓試算表當成文字，不會變成日期或公式
-  const cls = String(d.cls || '').replace(/[^\p{L}\p{N}_-]/gu, '').replace(/^[-_]+/, '').slice(0, 20);
+  const cls = (typeof d.cls === 'string' ? d.cls : '').replace(/[^\p{L}\p{N}_-]/gu, '').replace(/^[-_]+/, '').slice(0, 20);
   const n = int(d.n, 9999);
   const nl = int(d.nl, 9999);
-  const tail = [n || '', nl || '', cls ? `'${cls}` : '', d.v];         // 0 代表裝置無法記錄次數
+  if (nl > n || (n && !nl)) refuse('數值不合理');                       // 單一難度的次數不會多於總局數
+  const tail = [n || '', nl || '', cls ? `'${cls}` : '', d.v];          // 0 代表裝置無法記錄次數
   if (d.k === 'start') return { tab: '開始', cells: [LEVELS[d.level]].concat(tail) };
-  if (d.k !== 'end' || !/^[ABCD]$/.test(d.grade)) return null;
+
   const total = int(d.total, 100);
   const parts = [int(d.rescue, 50), int(d.timing, 30), int(d.scene, 20)];
-  if (Math.abs(parts[0] + parts[1] + parts[2] - total) > 2) return null;   // 分項加總與總分不符
-  return { tab: '成績', cells: [LEVELS[d.level], total, d.grade].concat(parts, [int(d.died, 60), int(d.early, 60), int(d.shared, 200), int(d.idle, 3000)], tail) };
+  if (Math.abs(parts[0] + parts[1] + parts[2] - total) > 2) refuse('數值不合理');   // 分項加總與總分不符
+  const grade = total >= 85 ? 'A' : total >= 70 ? 'B' : total >= 55 ? 'C' : 'D';    // 分界須與 js/scoring.js 相同
+  if (d.grade !== grade) refuse('數值不合理');
+  const facts = [int(d.died, 60), int(d.early, 60), int(d.shared, 200), int(d.idle, 3000)];
+  return { tab: '成績', cells: [LEVELS[d.level], total, grade].concat(parts, facts, tail) };
+}
+
+// 規則版本是「v年.月.日」，同一天改第二次時可在後面加一個小寫英文字母；最多只能比今天晚一天
+function isRules(v) {
+  if (v === TEST) return true;
+  if (typeof v !== 'string' || !/^v\d{4}\.\d{2}\.\d{2}[a-z]?$/.test(v)) return false;
+  const tomorrow = Utilities.formatDate(new Date(Date.now() + 864e5), 'Asia/Taipei', "'v'yyyy.MM.dd");
+  return v >= FIRST_RULES && v.slice(0, 11) <= tomorrow;
 }
 
 // ---------------------------------------------------------------- 分布圖
-// 篩選條件：課程代碼 B3、只看第一次 B4、規則版本 B5
-function mask(tab, col, extra) {
+// 篩選條件：課程代碼 B3、只看第一次 B4、規則版本 B5。「<>#」代表全部都算（課程代碼不會有 #）
+function where(tab, col) {
   const c = tab === '成績' ? { nl: 'M', cls: 'N', v: 'O' } : { nl: 'D', cls: 'E', v: 'F' };
   const r = (x) => `'${tab}'!$${x}$2:$${x}`;
-  return [`(${r('B')}=${col}$8)`, `(($B$3="")+(${r(c.cls)}=$B$3)>0)`, `((NOT($B$4))+(${r(c.nl)}=1)>0)`,
-    `(($B$5="")*(${r(c.v)}<>"${TEST}")+(${r(c.v)}=$B$5)>0)`].concat(extra || []).join('*');
+  return `${r('B')},${col}$8,${r(c.cls)},IF($B$3="","<>#",$B$3),${r(c.nl)},IF($B$4,1,"<>#"),${r(c.v)},IF($B$5="","<>${TEST}",$B$5)`;
+}
+
+// 中位數沒有可以帶條件的函數，改用 FILTER；條件與上面相同
+function median(col) {
+  const r = (x) => `'成績'!$${x}$2:$${x}`;
+  const picked = [`${r('B')}=${col}$8`, `($B$3="")+(${r('N')}=$B$3)>0`, `(NOT($B$4))+(${r('M')}=1)>0`,
+    `($B$5="")*(${r('O')}<>"${TEST}")+(${r('O')}=$B$5)>0`].join(',');
+  return `=IFERROR(MEDIAN(FILTER(${r('C')},${picked})),"－")`;
 }
 
 const BINS = [[0, 39]].concat([40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90].map((a) => [a, a + 4]), [[95, 100]]);
 
 function reportCells() {
-  const mean = (x, col) => `=IFERROR(SUMPRODUCT(${mask('成績', col)}*'成績'!$${x}$2:$${x})/${col}$9,"－")`;
+  const count = (c, more) => `COUNTIFS(${where('成績', c)}${more || ''})`;
+  const mean = (x, c) => `=IFERROR(AVERAGEIFS('成績'!$${x}$2:$${x},${where('成績', c)}),"－")`;
   const rows = [
-    ['完成局數', (c) => `=SUMPRODUCT(${mask('成績', c)}*1)`],
-    ['開始局數', (c) => `=SUMPRODUCT(${mask('開始', c)}*1)`],
+    ['完成局數', (c) => `=${count(c)}`],
+    ['開始局數', (c) => `=COUNTIFS(${where('開始', c)})`],
     ['完成比例', (c) => `=IFERROR(${c}9/${c}10,"－")`, '0%'],
     ['平均分數', (c) => mean('C', c), '0.0'],
-    ['中位數', (c) => `=IFERROR(MEDIAN(FILTER('成績'!$C$2:$C,${mask('成績', c)}>0)),"－")`, '0.0'],
-    ['得 A 比例', (c) => `=IFERROR(SUMPRODUCT(${mask('成績', c, [`('成績'!$D$2:$D="A")`])})/${c}$9,"－")`, '0%'],
+    ['中位數', (c) => median(c), '0.0'],
+    ['得 A 比例', (c) => `=IFERROR(${count(c, `,'成績'!$D$2:$D,"A"`)}/${c}$9,"－")`, '0%'],
     ['平均死亡人數', (c) => mean('H', c), '0.0'],
     ['平均過早送出的輕傷', (c) => mean('I', c), '0.0'],
     ['平均共乘車次', (c) => mean('J', c), '0.0'],
   ];
   const bins = BINS.map(([a, b]) => [a === 0 ? '未滿 40' : `${a}–${b}`,
-    (c) => `=SUMPRODUCT(${mask('成績', c, [`('成績'!$C$2:$C>=${a})`, `('成績'!$C$2:$C<=${b})`])})`]);
-  return { rows, bins };
+    (c) => `=${count(c, `,'成績'!$C$2:$C,">=${a}",'成績'!$C$2:$C,"<=${b}"`)}`]);
+
+  // 收件狀態：B 欄是成績、C 欄是開始
+  const time = (c) => `'${c === 'B' ? '成績' : '開始'}'!$A$2:$A`;
+  const usage = [
+    ['目前筆數', (c) => `=COUNT(${time(c)})`, '#,##0'],
+    ['上限', () => `=${MAX_ROWS}`, '#,##0'],
+    ['已使用', (c) => `=${c}36/${c}37`, '0%'],
+    ['最近 24 小時', (c) => `=COUNTIF(${time(c)},">="&(NOW()-1))`, '#,##0'],
+    ['照此速度幾天後寫滿', (c) => `=IF(${c}39=0,"－",(${c}37-${c}36)/${c}39)`, '0.0'],
+  ];
+  // 拒收筆數：B 欄是最近 7 天、C 欄是累計
+  const refused = REASONS.map((name, i) => {
+    const r = `'拒收'!$${'BCDEF'[i]}$2:$${'BCDEF'[i]}`;
+    return [name, (c) => (c === 'B' ? `=SUMIF('拒收'!$A$2:$A,">="&(TODAY()-6),${r})` : `=SUM(${r})`), '#,##0'];
+  });
+  return { rows, bins, usage, refused };
 }
+
+const HEADLINE = '=IF(MAX(B38:C38)>=1,"注意：資料已滿，新成績不會寫入。處理方式見設定步驟文件。",'
+  + 'IF(MAX(B38:C38)>=0.8,"注意：資料已用超過八成，請儘快備份並清除舊資料。",'
+  + 'IF(B47>0,"注意：最近 7 天收件程式曾經出錯，請看第 47 列。",'
+  + 'IF(B45>0,"注意：最近 7 天曾超過頻率上限，可能有人大量送資料，請看第 45 列。","收件狀態：正常"))))';
 
 function buildReport(ss) {
   const old = ss.getSheetByName(REPORT);
   const sh = old || ss.insertSheet(REPORT, 0);
+  const kept = old ? old.getRange('B3:B5').getValues() : [[''], [false], ['']];      // 重跑 setup 時保留篩選條件
   sh.getCharts().forEach((c) => sh.removeChart(c));
   sh.clear();
-  const { rows, bins } = reportCells();
-  const cols = ['B', 'C', 'D'];
+  const { rows, bins, usage, refused } = reportCells();
   const names = Object.keys(LEVELS).map((k) => LEVELS[k]);
 
   sh.getRange('A1').setValue('大量傷患後送訓練：成績分布').setFontSize(14).setFontWeight('bold');
@@ -121,18 +225,23 @@ function buildReport(ss) {
   sh.getRange('B3').setNumberFormat('@');
   sh.getRange('B5').setNumberFormat('@');
   sh.getRange('B4').insertCheckboxes();
-  sh.getRange('B3:B5').setBackground('#fff4cc').setHorizontalAlignment('center');
+  sh.getRange('B3:B5').setValues([[kept[0][0]], [kept[1][0] === true], [kept[2][0]]])
+    .setBackground('#fff4cc').setHorizontalAlignment('center');
+  sh.getRange('A6').setFormula(HEADLINE).setFontWeight('bold');
 
-  const table = (top, title, list) => {
-    sh.getRange(top, 1, 1, 4).setValues([[title].concat(names)]).setFontWeight('bold').setBackground('#e6eaee');
+  const table = (top, title, heads, list) => {
+    const cols = ['B', 'C', 'D'].slice(0, heads.length);
+    sh.getRange(top, 1, 1, 1 + heads.length).setValues([[title].concat(heads)]).setFontWeight('bold').setBackground('#e6eaee');
     list.forEach(([label, f, format], i) => {
       sh.getRange(top + 1 + i, 1).setNumberFormat('@').setValue(label);
       cols.forEach((c, j) => sh.getRange(top + 1 + i, 2 + j).setFormula(f(c)).setNumberFormat(format || '0'));
     });
   };
-  table(8, '項目', rows);
-  table(20, '總分', bins);
-  sh.getRange('B8:D33').setHorizontalAlignment('right');
+  table(8, '項目', names, rows);
+  table(20, '總分', names, bins);
+  table(35, '收件狀態', ['成績', '開始'], usage);          // 移動這兩張表時，HEADLINE 與 usage 裡的列號要一起改
+  table(42, '拒收筆數', ['最近 7 天', '累計'], refused);
+  sh.getRange('B8:D47').setHorizontalAlignment('right');
   sh.setColumnWidth(1, 170);
   sh.setColumnWidths(2, 3, 90);
 

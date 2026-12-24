@@ -57,7 +57,7 @@ export function score(sim) {
   const total = Math.round(Math.min(100, rescue + timing + scene));
   const count = (f) => P.filter(f).length;
   const died = count((p) => p.sev === 'black' && p.orig !== 'black');
-  let grade = 'D';
+  let grade = 'D';                                               // 分界若更動，tools/collector.gs 也要一起改並重新發布
   if (total >= 85) grade = 'A';
   else if (total >= 70) grade = 'B';
   else if (total >= 55) grade = 'C';

@@ -103,6 +103,5 @@
 - `js/collect.js`：匿名成績回傳；`tools/collector.gs`：Google 試算表端的收件與分布圖
 - `tools/viewer.html`、`tools/crowd.html`：檢視模型與人物動作
 - `tools/balance.mjs`：以模擬玩家檢查各難度是否獎勵正確決策（`node tools/balance.mjs [局數] [每個動作幾秒] [難度]`）
-- `classic/`：原本的 2D 版
 
 3D 繪圖使用 [three.js](https://threejs.org/)（MIT 授權）。
