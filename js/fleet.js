@@ -11,8 +11,8 @@ const WB = RA + FA;
 const WR = 0.345 * S;
 const TAIL = 2.66 * S;
 const FLOOR = 0.56 * S;
-const HINGE = [0.80, -2.655];
-const OPEN = 1.95;                          // 後門開啟角度
+const HINGE = [0.87, -2.42];               // 與 ambulance.py 的 HINGE 一致
+const OPEN = 1.80;                          // 後門開啟角度
 const PARTS = ['body', 'door_l', 'door_r', 'lamp_a', 'lamp_b', 'lamp_head'];
 
 const m1 = new T.Matrix4();
@@ -88,7 +88,8 @@ export class Fleet {
     this.mesh = {};
     for (const k of [...PARTS, 'wheel']) {
       const lamp = k.startsWith('lamp');
-      const o = new T.InstancedMesh(mesh[k], lamp ? new T.MeshBasicMaterial({ color: '#fff' }) : mat, k === 'wheel' ? cap * 4 : cap);
+      // 車燈是罩在燈殼外的薄層，以加亮方式疊上：熄燈時看到的就是燈殼本身
+      const o = new T.InstancedMesh(mesh[k], lamp ? new T.MeshBasicMaterial({ color: '#fff', blending: T.AdditiveBlending, transparent: true, depthWrite: false, fog: false }) : mat, k === 'wheel' ? cap * 4 : cap);
       o.instanceMatrix.setUsage(T.DynamicDrawUsage);
       if (lamp) o.instanceColor = new T.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(T.DynamicDrawUsage);
       o.castShadow = o.receiveShadow = !lamp;
@@ -680,20 +681,20 @@ export class Fleet {
       for (const [k, ph] of [['lamp_a', 0], ['lamp_b', 0.5]]) {
         mesh[k].setMatrixAt(n, m2);
         const b = go ? beat(t * 1.25 + ph + c.ph) : 0;
-        mesh[k].instanceColor.setXYZ(n, 0.24 + 9 * b, 0.015 + 0.34 * b, 0.015 + 0.22 * b);
+        mesh[k].instanceColor.setXYZ(n, 5.5 * b, 0.12 * b, 0.07 * b);
         if (go) {
           const g = (night > 0.9 ? 4.2 : night > 0 ? 1.2 : 0.18) * b;
           w.pools.put(cx + Math.cos(c.h) * (ph ? -0.8 : 0.8), cz, 8, 8, 0, [0.9 * g, 0.05 * g, 0.03 * g]);
         }
       }
       mesh.lamp_head.setMatrixAt(n, m2);
-      const hl = go ? 1.8 + 7 * night : 0.42;
+      const hl = go ? 1.8 + 7 * night : 0;
       mesh.lamp_head.instanceColor.setXYZ(n, hl, hl * 0.94, hl * 0.82);
       if (moving && night > 0) w.beams.put(cx + Math.sin(c.h) * 7.1, cz + Math.cos(c.h) * 7.1, 6.4, 9.8, c.h + Math.PI, [3.6 * night * night, 3.3 * night * night, 2.7 * night * night]);
       n++;
       for (const [z, st] of [[1.74, c.steer], [-1.62, 0]]) {
         for (const s of [-1, 1]) {
-          m3.compose(V(s * 0.84, 0.345, z), q1.setFromEuler(e1.set(0, st + (s < 0 ? Math.PI : 0), 0)), one);
+          m3.compose(V(s * 0.815, 0.345, z), q1.setFromEuler(e1.set(0, st + (s < 0 ? Math.PI : 0), 0)), one);
           m3.multiply(new T.Matrix4().makeRotationX(s * c.spin)).premultiply(m1);
           mesh.wheel.setMatrixAt(nw++, m3);
         }
