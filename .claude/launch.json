@@ -4,7 +4,13 @@
     {
       "name": "mci-game",
       "runtimeExecutable": "/opt/homebrew/bin/python3",
-      "runtimeArgs": ["-m", "http.server", "8080"],
+      "runtimeArgs": ["server.py", "8080"],
+      "port": 8080
+    },
+    {
+      "name": "mci-game-phone",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": ["server.py", "8080", "--lan"],
       "port": 8080
     }
   ]

@@ -9,6 +9,8 @@ import { renderDebrief, drawPlot, saveRecord, loadRecords, downloadRecord, recor
 const $ = (id) => document.getElementById(id);
 const SEVS = ['red', 'yellow', 'green', 'black'];
 const query = new URLSearchParams(location.search);
+// 瀏覽器裡的紀錄不一定是本遊戲寫的，插入畫面前先轉成純文字
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const CAR = '<svg viewBox="0 0 36 22" aria-hidden="true"><path d="M1.5 5.2A1.7 1.7 0 0 1 3.2 3.5h18.3v13.2H1.5z" fill="#fff"/><path d="M22.5 5.5h4.7c.7 0 1.3.3 1.7.9l3 4.4 2 .8c.7.3 1.1.9 1.1 1.6v3.5H22.5z" fill="#fff"/><path d="M24.3 7.3h2.7l2.5 3.8h-5.2z" fill="#27333d"/><path d="M1.5 11h20v2.7h-20z" fill="#d8322b"/><path d="M8.7 5h2.1v1.6h1.6v2h-1.6v1.6H8.7V8.6H7.1v-2h1.6z" fill="#d8322b"/><path d="M14.5 1.2h5.4v2.3h-5.4z" fill="#ff5a4c"/><g fill="#27333d" stroke="#fff" stroke-width="1.5"><circle cx="8" cy="17.4" r="2.9"/><circle cx="28" cy="17.4" r="2.9"/></g></svg>';
 const ICON = {
@@ -81,7 +83,7 @@ function renderLevels() {
       <h3>${L.name}</h3>
       <span class="theme">${L.theme}</span>
       <span class="cars" aria-label="${L.fleet} 台救護車">${CAR.repeat(L.fleet)}</span>
-      <small>${L.fleet} 台車，${extra[L.key]}${best[L.key] ? `。最佳成績 ${best[L.key].grade}（${best[L.key].total} 分）` : ''}</small>
+      <small>${L.fleet} 台車，${extra[L.key]}${best[L.key] ? `。最佳成績 ${esc(best[L.key].grade)}（${best[L.key].total} 分）` : ''}</small>
     </button>`).join('');
 }
 
@@ -449,7 +451,7 @@ function bindInput() {
   for (const b of document.querySelectorAll('[data-mute]')) b.onclick = () => { audio.toggle(); mute(); };
   $('btn-records').onclick = () => {
     const list = loadRecords();
-    $('records-list').innerHTML = list.length ? list.map((r, i) => `<div class="rec"><div><b>${r.levelName} ${r.grade}（${r.total} 分）</b><br><span class="fine">${recordDay(r)}，${r.title}</span></div>
+    $('records-list').innerHTML = list.length ? list.map((r, i) => `<div class="rec"><div><b>${esc(r.levelName)} ${esc(r.grade)}（${r.total} 分）</b><br><span class="fine">${recordDay(r)}，${esc(r.title)}</span></div>
       <button type="button" class="btn" data-rec="${i}">下載</button></div>`).join('') : '<p style="margin-top:14px">還沒有紀錄，先玩一局吧。</p>';
     show('records');
   };
@@ -609,7 +611,7 @@ function frame(now) {
   }
   bindInput();
   goMenu();
-  const enter = () => { if (LEVELS[query.get('level')]) openBrief(query.get('level')); else show('menu'); };
+  const enter = () => { if (Object.hasOwn(LEVELS, query.get('level'))) openBrief(query.get('level')); else show('menu'); };
   // 瀏覽器在第一次點擊前不能出聲，所以先停在片頭，點了之後音樂與選單一起進場
   $('btn-enter').onclick = () => { audio.init(); audio.music('theme', true); enter(); };
   if (audio.waiting) show('title'); else enter();

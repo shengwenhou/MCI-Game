@@ -2,6 +2,11 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
+  <!-- 安全政策：只允許下列來源的程式、字型與連線。新增外部來源時要同步更新，做法見 README「資安設定」 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-b0x1YKWy4yCNDjPyaXgK+TqPEzlmruXGGnwWOvNryU4=' https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js https://unpkg.com/three@0.170.0/build/three.module.min.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="same-origin">
+  <!-- three.js 的內容核對碼：檔案與核對碼不符時，瀏覽器會拒絕執行 -->
+  <script type="importmap">{"integrity":{"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js":"sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28","https://unpkg.com/three@0.170.0/build/three.module.min.js":"sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28"}}</script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#18242e">
   <meta name="description" content="後送官訓練遊戲：在有限的救護車與救護員之間，決定誰先送、輕傷何時送。">

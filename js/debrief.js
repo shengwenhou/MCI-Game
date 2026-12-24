@@ -202,7 +202,16 @@ export function drawPlot(box, sim) {
 
 // ---------- 紀錄與匯出 ----------
 const KEY = 'mci3d_records';
-export function loadRecords() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } }
+// 同網域的其他網頁也能改寫瀏覽器裡的紀錄，內容也可能損壞；格式不對的略過，才不會卡住遊戲
+const isRecord = (r) => !!r && typeof r === 'object' && [r.at, r.total, r.secs].every(Number.isFinite)
+  && [r.level, r.levelName, r.theme, r.grade, r.title, r.text].every((v) => typeof v === 'string')
+  && !!r.parts && !!r.bySev && Array.isArray(r.events) && Array.isArray(r.log);
+export function loadRecords() {
+  try {
+    const list = JSON.parse(localStorage.getItem(KEY));
+    return Array.isArray(list) ? list.filter(isRecord) : [];
+  } catch { return []; }
+}
 
 export function saveRecord(sim, r, level) {
   const [title, text] = insight(sim, r);

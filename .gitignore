@@ -1,1 +1,5 @@
 .DS_Store
+
+# 個人設定與資安報告只留在本機；這個 repo 是公開的
+.claude/settings.local.json
+SECURITY_*.md
