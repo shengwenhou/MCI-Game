@@ -1,19 +1,16 @@
 // 結算檢討：先講這一局的關鍵決策，再用時間軸把「派車」與「現場剩幾台車」對起來看。
 import { DURATION } from './levels.js';
+import { roughWidth, t as T } from './i18n.js';
+import { oldWhy } from './lang/old.js';
 
-export const SEV = { red: '紅', yellow: '黃', green: '綠', black: '黑' };
 export const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
 // 一車載了誰：綠色多名、黃綠同車
-export const loadName = (sev, n = 1) => (n < 2 ? SEV[sev] : sev === 'green' ? `綠 ${n} 名` : `${SEV[sev]}＋綠`);
-const loadChips = (d) => `<span class="sw ${d.sev}">${SEV[d.sev]}</span>${d.n < 2 ? '' : d.sev === 'green' ? `${d.n} 名` : '<span class="sw green">綠</span>'}`;
+const chip = (sev) => `<span class="sw ${sev}">${T.tag4[sev]}</span>`;
+const loadChips = (d) => `${chip(d.sev)}${d.n < 2 ? '' : d.sev === 'green' ? T.debrief.heads(d.n) : chip('green')}`;
 
-const VERDICT = {
-  early: '過早，現場沒有餘裕', tight: '偏緊', late: '有車卻送得慢', order: '還有紅色在等車', waste: '不需派車', good: '時機適當',
-};
-
-// 這一局扣最多分的原因，轉成一段看得懂的檢討
-export function insight(sim, r) {
+// 這一局扣最多分的原因。只回傳代碼與數字，存進紀錄後可以用任何語言顯示
+export function diagnose(sim, r) {
   const f = r.facts;
   const left = sim.patients.filter((p) => p.state === 'mat' && (p.sev === 'red' || p.sev === 'yellow')).length;
   // 挑後果最重的一次：後來死亡 > 紅色 > 黃色
@@ -21,85 +18,78 @@ export function insight(sim, r) {
   const [hit, b] = sim.dispatches.filter((d) => d.verdict !== 'good').flatMap((d) => d.blocked.map((x) => [d, x]))
     .sort((x, y) => fate(y[1]) - fate(x[1]) || x[1].t - y[1].t)[0] || [];
   const list = [
-    [r.cost.early + (hit ? r.died * 3 : 0), () => {
-      if (!hit) {
-        return ['輕傷送得太早', `有 ${f.rushed} 名輕傷是在現場沒有餘裕時送出的。這次沒有直接造成紅黃傷患等車，但下一次未必這麼幸運。`];
-      }
-      const what = hit.sev === 'green' ? '輕傷傷患' : '黑色傷患';
-      const n = f.rushed;
-      return [hit.sev === 'green' ? '輕傷太早占走了車' : '黑色占走了車',
-        `${mmss(hit.t)} 派「${hit.car}」載走 ${hit.n} 名${what}。${mmss(b.t)} 有${SEV[b.sev]}色傷患可以送了，現場卻沒有車，這台車還沒回來。${fate(b) === 4 ? '這名傷患後來在等待中死亡。' : ''}`
-        + (n > hit.n ? `全場共有 ${n} 名輕傷在沒有餘裕時送出。` : '')];
-    }],
-    [r.cost.waste, () => ['黑色不需要救護車', `有 ${f.waste} 台次的救護車載了黑色傷患。這些車次原本可以留給紅色與黃色。`]],
-    [r.cost.idle, () => ['車輛閒置，輕傷卻還在等', `現場有餘裕的車，累計 ${f.idleSec} 秒沒有拿來送輕傷。輕傷留在現場同樣占用救護員，車多時就該跟著送。`]],
-    [r.cost.redDelay, () => ['紅色可以更快送出', `紅色處置完成、現場也有車，合計仍多等了 ${f.redDelay} 秒。傷患頭上出現勾號，就代表可以送。`]],
-    [r.cost.order * 1.2, () => ['先紅後黃', `有 ${f.order} 次把車給了黃色，當時還有紅色在等車。`]],
-    [f.uncovered * 1.5, () => ['黑色傷患尚未處理', `還有 ${f.uncovered} 名黑色傷患沒有覆蓋並交給警方。`]],
-  ].sort((a, b) => b[0] - a[0]);
-  if (list[0][0] >= 3) {
-    const [title, text] = list[0][1]();
-    // 標題先講整體表現，再講最值得改的一件事；分數高卻只看到缺失，會讓人不知道自己做得好不好
-    if (r.grade === 'A') return ['現場救護能量掌握得當', `${left || r.died ? '' : '紅黃都送出了。'}最值得改進的一點，${title}：${text}`];
-    if (r.grade === 'B') return [`大致掌握，但${title}`, text];
-    return [title, text];
-  }
-  if (left) return ['後送時機大致正確，但還有重傷留在現場', `結束時仍有 ${left} 名紅黃傷患沒有送出。紅黃處置完成後，要最先使用現場的車。`];
-  if (r.died && r.died === f.sparedDead) return ['現場救護能量掌握得當', `有 ${r.died} 名傷患在照顧下仍然惡化死亡，當時沒有機會送走，不扣分。檢傷結果會變，持續重新評估才能及早發現。`];
-  if (r.died) return ['後送時機大致正確，但仍有人沒等到車', '盡早送出已處置完成的紅色，並注意現場救護員是否足夠照顧其他人。'];
-  return ['現場救護能量掌握得當', '紅黃都及時送出，輕傷則在車輛有餘裕時才送。'];
+    [r.cost.early + (hit ? r.died * 3 : 0), () => (hit ? {
+      id: 'taken', minor: hit.sev === 'green', at: mmss(hit.t), car: hit.car, n: hit.n, t: mmss(b.t), sev: b.sev, died: fate(b) === 4, all: f.rushed > hit.n ? f.rushed : 0,
+    } : { id: 'rushed', n: f.rushed })],
+    [r.cost.waste, () => ({ id: 'waste', n: f.waste })],
+    [r.cost.idle, () => ({ id: 'idle', n: f.idleSec })],
+    [r.cost.redDelay, () => ({ id: 'slowRed', n: f.redDelay })],
+    [r.cost.order * 1.2, () => ({ id: 'order', n: f.order })],
+    [f.uncovered * 1.5, () => ({ id: 'uncovered', n: f.uncovered })],
+  ].sort((x, y) => y[0] - x[0]);
+  // 分數高卻只看到缺失，會讓人不知道自己做得好不好，所以記下等級，說明時先講整體表現
+  if (list[0][0] >= 3) return { ...list[0][1](), grade: r.grade, allSent: !left && !r.died };
+  if (left) return { id: 'remain', n: left };
+  if (r.died && r.died === f.sparedDead) return { id: 'spared', n: r.died };
+  if (r.died) return { id: 'died' };
+  return { id: 'perfect' };
 }
 
-const TAKEAWAY = {
-  easy: '車多時，留著車不用才是浪費：紅黃送出後，輕傷也要跟著送，現場才能收得乾淨。同樣的送法放到「困難」，結果會完全相反。',
-  medium: '能量是會變的。聽到增援就可以放手送輕傷；聽到車輛調走或第二波傷患，就先把車留住。黃色上車時順便帶走一名輕傷，不必多派一台車。',
-  hard: '車少時，不要為輕傷多派一台車，先留在綠區照顧；黃色上車時，可以順便帶走一名。等搜救組確認全部救出、紅黃也都上車之後，再讓輕傷坐滿一車送走。',
-};
+// 轉成看得懂的 [標題, 說明]
+export function explain(why) {
+  const [title, text] = T.insight[why.id](why.car ? { ...why, car: T.car(why.car) } : why);
+  if (why.grade === 'A') return T.gradeA(title, text, why.allSent);
+  if (why.grade === 'B') return T.gradeB(title, text);
+  return [title, text];
+}
+export const insight = (sim, r) => explain(diagnose(sim, r));
 
 // 傷情變化：說明哪些惡化不是玩家的責任
 function changes(r) {
   const f = r.facts;
-  const list = [[f.raised, '綠轉黃'], [f.worsened, '黃轉紅'], [r.died, '死亡']].filter(([n]) => n).map(([n, name]) => `${name} ${n} 名`);
-  if (!list.length) return '';
-  return `<p class="fine">表格依最初的檢傷顏色統計。現場的傷情變化：${list.join('、')}。${f.spared ? `其中 ${f.spared} 名在照顧下仍然惡化，當時也沒有機會送走，不扣分。` : ''}</p>`;
+  const list = [['raised', f.raised], ['worsened', f.worsened], ['died', r.died]].filter(([, n]) => n).map(([k, n]) => T.debrief[k](n));
+  return list.length ? `<p class="fine">${T.debrief.changes(list, f.spared)}</p>` : '';
 }
 
+const row = (cells, tag = 'td') => `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join('')}</tr>`;
+
 export function renderDebrief(root, sim, r, level) {
+  const D = T.debrief;
   const [title, text] = insight(sim, r);
   const part = (name, v, max) => `<div><p><span>${name}</span><span>${v} / ${max}</span></p><div class="track"><i style="width:${(100 * v) / max}%"></i></div></div>`;
   const cell = (n, bad) => `<td class="n${bad && n ? ' no' : ''}">${n}</td>`;
   root.innerHTML = `
     <div class="verdict">
-      <div class="grade">${r.grade}<small>${r.total} 分</small></div>
+      <div class="grade">${r.grade}<small>${D.points(r.total)}</small></div>
       <div><h2>${title}</h2><p>${text}</p></div>
     </div>
     <div class="parts">
-      ${part('重傷救治', r.parts.rescue, 50)}${part('後送時機', r.parts.timing, 30)}${part('現場管理', r.parts.scene, 20)}
+      ${part(D.rescue, r.parts.rescue, 50)}${part(D.timing, r.parts.timing, 30)}${part(D.scene, r.parts.scene, 20)}
     </div>
-    <h3>現場還有幾台車，你在什麼時候送了誰</h3>
+    <h3>${D.plot}</h3>
     <div class="plot" id="plot"></div>
-    <h3>傷患結果</h3>
+    <h3>${D.results}</h3>
     <div class="scroll"><table>
-      <tr><th>檢傷</th><th>總數</th><th>後送</th><th>留置</th><th>死亡</th><th>離開</th></tr>
+      ${row(D.cols, 'th')}
       ${['red', 'yellow', 'green', 'black'].map((s) => {
     const b = r.bySev[s];
-    return `<tr><td><span class="sw ${s}">${SEV[s]}</span></td>${cell(b.total)}${cell(b.sent, s === 'black')}${cell(b.stay, s === 'red')}${s === 'black' ? '<td class="n">－</td>' : cell(b.died, true)}${cell(b.left, true)}</tr>`;
+    return `<tr><td>${chip(s)}</td>${cell(b.total)}${cell(b.sent, s === 'black')}${cell(b.stay, s === 'red')}${s === 'black' ? '<td class="n">－</td>' : cell(b.died, true)}${cell(b.left, true)}</tr>`;
   }).join('')}
     </table></div>
     ${changes(r)}
-    <details><summary>大傷白板：${sim.dispatches.length} 筆後送紀錄${r.facts.shared ? `，其中 ${r.facts.shared} 車共乘` : ''}</summary>
+    <details><summary>${D.board(sim.dispatches.length, r.facts.shared)}</summary>
       <div class="scroll"><table>
-        <tr><th>時間</th><th>救護車</th><th>檢傷</th><th>派出後現場剩餘</th><th>時機</th></tr>
-        ${sim.dispatches.map((d) => `<tr><td class="n">${mmss(d.t)}</td><td>${d.car}</td><td>${loadChips(d)}</td>
-          <td>${d.carsLeft} 台車、${d.staffLeft} 名救護員</td><td class="${d.verdict === 'good' ? '' : 'no'}">${VERDICT[d.verdict]}</td></tr>`).join('')}
+        ${row(D.boardCols, 'th')}
+        ${sim.dispatches.map((d) => `<tr><td class="n">${mmss(d.t)}</td><td>${T.car(d.car)}</td><td>${loadChips(d)}</td>
+          <td>${D.left(d.carsLeft, d.staffLeft)}</td><td class="${d.verdict === 'good' ? '' : 'no'}">${T.verdict[d.verdict]}</td></tr>`).join('')}
       </table></div>
     </details>
-    <p class="takeaway">${TAKEAWAY[level.key]}</p>
+    <p class="takeaway">${T.levels[level.key].takeaway}</p>
     <div class="actions pinned">
-      <button type="button" class="btn primary" data-again>再玩一次</button>
-      <button type="button" class="btn" data-post>分享成績</button>
-      <button type="button" class="btn" data-home>換難度</button>
-      <button type="button" class="btn" data-save>下載紀錄</button>
+      <button type="button" class="btn primary" data-again>${D.again}</button>
+      <button type="button" class="btn" data-post>${D.share}</button>
+      <button type="button" class="btn" data-home>${D.levels}</button>
+      <button type="button" class="btn" data-save>${D.download}</button>
     </div>`;
   drawPlot(root.querySelector('#plot'), sim);
 }
@@ -111,7 +101,7 @@ export function drawPlot(box, sim) {
   const S = sim.samples;
   const end = Math.max(sim.t, 60);
   const lanes = ['red', 'yellow', 'green'].concat(sim.dispatches.some((d) => d.sev === 'black') ? ['black'] : []);
-  const x0 = 34;
+  const x0 = Math.max(34, Math.ceil(Math.max(...lanes.map((k) => roughWidth(T.sev[k], 12)))) + 14);
   const x1 = W - 6;
   const evH = narrow ? 56 : 40;
   const aH = 118;
@@ -135,16 +125,15 @@ export function drawPlot(box, sim) {
     const g = gaps[gaps.length - 1];
     if (g && s.t - g[1] < 2.2) g[1] = s.t + 1; else gaps.push([s.t, s.t + 1]);
   }
-  const evName = (e) => ({ wave: `第二波 ${e.n} 名`, recall: `調走 ${e.n} 台`, reinforce: `增援 ${e.n} 台`, clear: '全部救出' }[e.type]);
   const rowEnd = [-99, -99, -99];
   const events = sim.history.map((e) => {
     const x = X(e.announced);
-    const label = evName(e);
-    const w = label.length * 12.5 + 8;
+    const label = T.debrief.event[e.type](e.n);
+    const w = roughWidth(label, 12.5) + 8;
     const flip = x + w > W;
     const lx = flip ? x - w : x;
     let row = rowEnd.findIndex((v) => lx > v);
-    if (row < 0) row = 0;
+    if (row < 0) row = rowEnd.indexOf(Math.min(...rowEnd));
     rowEnd[row] = lx + w;
     const ty = 13 + row * 16;
     return `<line x1="${x}" x2="${x}" y1="${ty - 10}" y2="${top + aH}" stroke="#8fa3b0" stroke-width="1"/>
@@ -157,13 +146,13 @@ export function drawPlot(box, sim) {
   const laneY = (i) => top + aH + 14 + laneH * (i + 0.5);
 
   box.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="現場車輛數與派車時間軸，詳細數字見下方大傷白板">
+    <svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${T.debrief.plotAria}">
       ${gaps.map(([a, b]) => `<rect x="${X(a)}" y="${top}" width="${Math.max(2, X(Math.min(b, end)) - X(a))}" height="${aH}" fill="#cf2823" opacity=".17"/>`).join('')}
       ${Array.from({ length: Math.floor(maxCars / step) + 1 }, (_, i) => i * step).map((n) => `<line x1="${x0}" x2="${x1}" y1="${Y(n)}" y2="${Y(n)}" stroke="#d6dfe4"/><text x="${x0 - 8}" y="${Y(n) + 4}" text-anchor="end">${n}</text>`).join('')}
       <path d="${area}" fill="#1c5ea6" opacity=".14"/>
       <path d="${line}" fill="none" stroke="#1c5ea6" stroke-width="2" stroke-linejoin="round"/>
       ${events}
-      ${lanes.map((s, i) => `<line x1="${x0}" x2="${x1}" y1="${laneY(i)}" y2="${laneY(i)}" stroke="#d6dfe4"/><text x="${x0 - 10}" y="${laneY(i) + 4}" text-anchor="end" class="strong">${SEV[s]}</text>`).join('')}
+      ${lanes.map((s, i) => `<line x1="${x0}" x2="${x1}" y1="${laneY(i)}" y2="${laneY(i)}" stroke="#d6dfe4"/><text x="${x0 - 10}" y="${laneY(i) + 4}" text-anchor="end" class="strong">${T.sev[s]}</text>`).join('')}
       ${sim.dispatches.map((d) => {
     const bad = d.verdict !== 'good';
     const dot = (sev, n) => {
@@ -178,7 +167,7 @@ export function drawPlot(box, sim) {
       <rect id="hit" x="${x0}" y="0" width="${x1 - x0}" height="${H}" fill="transparent"/>
     </svg>
     <div class="tip"></div>
-    <p class="fine">藍線是停在現場的車輛數${gaps.length ? '；紅底是紅黃傷患等不到車的時段' : ''}${sim.dispatches.some((d) => d.verdict !== 'good') ? '。粗框圓點是時機不理想的派車' : '。每個圓點是一次派車，這局沒有時機不理想的派車'}${sim.dispatches.some((d) => d.sev === 'green' && d.n > 1) ? '。圓點裡的數字是同車的輕傷人數' : ''}。</p>`;
+    <p class="fine">${T.debrief.plotNote(gaps.length > 0, sim.dispatches.some((d) => d.verdict !== 'good'), sim.dispatches.some((d) => d.sev === 'green' && d.n > 1))}</p>`;
 
   const tip = box.querySelector('.tip');
   const cross = box.querySelector('#cross');
@@ -189,8 +178,8 @@ export function drawPlot(box, sim) {
     const s = S.reduce((a, c) => (Math.abs(c.t - t) < Math.abs(a.t - t) ? c : a), S[0]);
     const near = sim.dispatches.filter((d) => Math.abs(X(d.t) - X(t)) < 9)
       .sort((a, c) => Math.abs(a.t - t) - Math.abs(c.t - t))[0];
-    tip.innerHTML = `${mmss(t)}　現場 ${s.cars} 台車、${s.staff} 名救護員<br>待送：紅 ${s.red}、黃 ${s.yellow}、綠 ${s.green}`
-      + (near ? `<br>${mmss(near.t)} ${near.car} 送${loadName(near.sev, near.n)}：${VERDICT[near.verdict]}` : '');
+    tip.innerHTML = T.debrief.tip(s, mmss(t))
+      + (near ? `<br>${T.debrief.tipSent(mmss(near.t), T.car(near.car), T.load(near.sev, near.n), T.verdict[near.verdict])}` : '');
     const x = X(t);
     cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('opacity', 0.5);
     tip.style.opacity = 1;
@@ -215,9 +204,11 @@ export function loadRecords() {
 }
 
 export function saveRecord(sim, r, level) {
-  const [title, text] = insight(sim, r);
+  const why = diagnose(sim, r);
+  const [title, text] = explain(why);
+  // why 供其他語言重新產生說明；文字也存一份，讀不懂 why 時就直接顯示文字
   const rec = {
-    at: Date.now(), level: level.key, levelName: level.name, theme: level.theme, total: r.total, grade: r.grade, parts: r.parts,
+    at: Date.now(), level: level.key, levelName: T.levels[level.key].name, theme: T.levels[level.key].theme, why, total: r.total, grade: r.grade, parts: r.parts,
     bySev: r.bySev, title, text, secs: Math.round(Math.min(sim.t, DURATION)),
     events: sim.history.filter((e) => e.type !== 'clear').map((e) => ({ t: e.announced, type: e.type, n: e.n })),
     log: sim.dispatches.map((d) => ({ t: d.t, car: d.car, sev: d.sev, n: d.n, left: d.carsLeft, staff: d.staffLeft, v: d.verdict })),
@@ -233,24 +224,31 @@ const stamp = (ms) => {
 };
 export const recordDay = (rec) => stamp(rec.at).day;
 
+// 紀錄用目前網頁的語言顯示；內容不完整時，退回當時存下的文字
+export function readable(rec) {
+  const L = Object.hasOwn(T.levels, rec.level) ? T.levels[rec.level] : { name: rec.levelName, theme: rec.theme };
+  let words = [rec.title, rec.text];
+  try { const why = rec.why || oldWhy(rec); if (why) words = explain(why); } catch { /* 用原本的文字 */ }
+  return { level: L.name, theme: L.theme, title: String(words[0]), text: String(words[1]) };
+}
+
 export function downloadRecord(rec) {
-  const ev = { wave: '第二波傷患', recall: '車輛調走', reinforce: '增援抵達' };
+  const F = T.file;
+  const v = readable(rec);
+  const line = (cells) => `| ${cells.join(' | ')} |`;
+  const table = (cols, rows) => [line(cols), `|${'---|'.repeat(cols.length)}`, ...rows.map(line)];
   const md = [
-    '# 大量傷患後送訓練：遊戲紀錄', '',
-    `- 時間：${stamp(rec.at).day}`, `- 難度：${rec.levelName}（${rec.theme}）`, `- 用時：${mmss(rec.secs)}`,
-    `- 總分：${rec.total}／100（${rec.grade}）`,
-    `- 重傷救治 ${rec.parts.rescue}／50，後送時機 ${rec.parts.timing}／30，現場管理 ${rec.parts.scene}／20`, '',
-    '## 檢討重點', `**${rec.title}**`, '', rec.text, '',
-    '## 傷患結果', '| 原檢傷 | 總數 | 已後送 | 留在現場 | 死亡 | 自行離開 |', '|---|---|---|---|---|---|',
-    ...Object.entries(rec.bySev).map(([s, b]) => `| ${SEV[s]} | ${b.total} | ${b.sent} | ${b.stay} | ${b.died} | ${b.left} |`), '',
-    '## 突發狀況', ...rec.events.map((e) => `- ${mmss(e.t)} ${ev[e.type]}（${e.n}）`), '',
-    '## 後送紀錄', '| 時間 | 救護車 | 檢傷 | 派出後剩餘車輛 | 派出後剩餘救護員 | 時機 |', '|---|---|---|---|---|---|',
-    ...rec.log.map((d) => `| ${mmss(d.t)} | ${d.car} | ${loadName(d.sev, d.n)} | ${d.left} | ${d.staff} | ${VERDICT[d.v]} |`), '',
+    F.title, '',
+    ...F.head({ day: recordDay(rec), level: v.level, theme: v.theme, time: mmss(rec.secs), total: rec.total, grade: rec.grade, ...rec.parts }), '',
+    F.review, `**${v.title}**`, '', v.text, '',
+    F.results, ...table(F.resultCols, Object.entries(rec.bySev).map(([s, b]) => [T.tag4[s], b.total, b.sent, b.stay, b.died, b.left])), '',
+    F.events, ...rec.events.map((e) => F.eventLine(mmss(e.t), F.event[e.type], e.n)), '',
+    F.log, ...table(F.logCols, rec.log.map((d) => [mmss(d.t), T.car(d.car), T.load(d.sev, d.n || 1), d.left, d.staff, T.verdict[d.v]])), '',
   ].join('\n');
   const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `大量傷患後送訓練_${rec.levelName}_${stamp(rec.at).file}.md`;
+  a.download = `${T.name}_${v.level}_${stamp(rec.at).file}.md`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

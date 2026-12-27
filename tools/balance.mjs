@@ -3,6 +3,7 @@
 import { LEVELS, SEATS } from '../js/levels.js';
 import { Sim } from '../js/sim.js';
 import { score } from '../js/scoring.js';
+import zh from '../js/lang/zh.js';
 
 const N = Number(process.argv[2]) || 300;
 const REACT = Number(process.argv[3]) || 2.2; // 模擬玩家每 2.2 秒才能做一個動作
@@ -47,7 +48,7 @@ function play(level, bot, seed) {
 }
 
 for (const L of Object.values(LEVELS).filter((x) => !process.argv[4] || x.key === process.argv[4])) {
-  console.log(`\n【${L.name}】${L.theme}`);
+  console.log(`\n【${zh.levels[L.key].name}】${zh.levels[L.key].theme}`);
   console.log(`${'打法'.padEnd(12, '　')} 總分   A率  救治 時機 現場  死亡  黃轉紅 綠轉黃 照顧中惡化 送綠  過早  共乘  閒置秒  時長`);
   for (const [name, bot] of BOTS) {
     const a = Array.from({ length: N }, (_, i) => play(L, bot, i * 7919 + 13));

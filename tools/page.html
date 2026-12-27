@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="{{tag}}">
+<!-- {{generated}} -->
+<head>
+  <meta charset="UTF-8">
+  <!-- 安全政策：只允許下列來源的程式、字型與連線。新增外部來源時要同步更新，做法見 README「資安設定」 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-b0x1YKWy4yCNDjPyaXgK+TqPEzlmruXGGnwWOvNryU4=' https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js https://unpkg.com/three@0.170.0/build/three.module.min.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="same-origin">
+  <!-- three.js 的內容核對碼：檔案與核對碼不符時，瀏覽器會拒絕執行 -->
+  <script type="importmap">{"integrity":{"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js":"sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28","https://unpkg.com/three@0.170.0/build/three.module.min.js":"sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28"}}</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#18242e">
+  <meta name="description" content="{{description}}">
+  <title>{{name}}</title>
+{{alternates}}
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="{{og}}">
+  <meta property="og:url" content="{{site}}{{path}}">
+  <meta property="og:title" content="{{ogTitle}}">
+  <meta property="og:description" content="{{ogDescription}}">
+  <meta property="og:image" content="{{site}}assets/{{image}}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='16' height='16' fill='%233a4046'/><rect x='16' width='16' height='16' fill='%2323924a'/><rect y='16' width='16' height='16' fill='%23c92a26'/><rect x='16' y='16' width='16' height='16' fill='%23eeb71a'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family={{webfont}}&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{base}}css/game.css">
+</head>
+<body data-screen="loading">
+  <canvas id="stage" aria-label="{{stage}}"></canvas>
+
+  <!-- 載入中／無法執行 -->
+  <div id="loading" class="center-note" role="status"><p>{{loading}}</p><div class="load-track"><i id="load-bar"></i></div></div>
+
+  <!-- 片頭與主選單：片頭只顯示標題，點一下後選單才進場 -->
+  <main id="menu" class="screen">
+    <button type="button" id="btn-enter"><b>{{enter}}</b><small>{{enterNote}}</small></button>
+    <nav id="langs" aria-label="{{languages}}">{{langs}}</nav>
+    <button type="button" id="menu-mute" data-mute title="{{sound}}"></button>
+    <div class="menu-copy">
+      <h1>{{heading}}</h1>
+      <p>{{intro}}</p>
+    </div>
+    <div class="levels" id="levels"></div>
+    <nav class="menu-links">
+      <button type="button" class="link" id="btn-records">{{records}}</button>
+    </nav>
+  </main>
+
+  <!-- 任務簡報 -->
+  <section id="brief" class="screen sheet-wrap" aria-labelledby="brief-title">
+    <div class="sheet">
+      <h2 id="brief-title"></h2>
+      <p id="brief-text" class="lead"></p>
+      <dl class="rules">
+        <div>
+          <dt>{{rule1}}</dt>
+          <dd>{{rule1Text}}</dd>
+        </div>
+        <div>
+          <dt>{{rule2}}</dt>
+          <dd>{{rule2Text}}</dd>
+        </div>
+        <div>
+          <dt>{{rule3}}</dt>
+          <dd>{{rule3Text}}
+            <span class="legend"><span><i class="mk ready"></i>{{legendReady}}</span><span><i class="mk treat"></i>{{legendTreat}}</span><span><i class="mk alone"></i>{{legendAlone}}</span></span></dd>
+        </div>
+        <div>
+          <dt>{{rule4}}</dt>
+          <dd>{{rule4Text}}</dd>
+        </div>
+        <div>
+          <dt>{{rule5}}</dt>
+          <dd>{{rule5Text}}</dd>
+        </div>
+      </dl>
+      <p class="fine origin">{{origin}}</p>
+      <p class="fine share" data-share="brief" hidden><span></span> <button type="button" class="link"></button></p>
+      <div class="actions">
+        <button type="button" class="btn primary" id="btn-go">{{go}}</button>
+        <button type="button" class="btn" data-home>{{home}}</button>
+        <p class="fine hint">{{hint}}</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 遊戲中介面 -->
+  <div id="hud" class="screen">
+    <header id="top">
+      <div class="clock"><b id="clock">4:30</b><span>{{timeLeft}}</span></div>
+      <div class="meter" id="fleet">
+        <p data-unit="{{carUnit}}">{{cars}}</p>
+        <ul id="pips" aria-hidden="true"></ul>
+      </div>
+      <div class="meter" id="care">
+        <p>{{crew}}</p>
+        <div class="gauge"><i id="gauge"></i></div>
+        <em id="care-state">{{ok}}</em>
+      </div>
+      <div class="tools">
+        <button type="button" id="btn-mute" data-mute aria-label="{{soundOff}}" title="{{sound}}"></button>
+        <button type="button" id="btn-pause" aria-label="{{pause}}" title="{{pauseKey}}"></button>
+      </div>
+    </header>
+    <div id="radio" role="status" aria-live="polite"></div>
+    <div id="toasts" role="status" aria-live="polite"></div>
+    <button type="button" id="btn-view" title="{{viewKey}}" hidden></button>
+
+    <div id="dock">
+      <div id="card" hidden>
+        <div class="who">
+          <strong id="card-sev"></strong>
+          <span id="card-note"></span>
+        </div>
+        <p id="card-after"></p>
+        <div class="card-actions">
+          <button type="button" class="btn" id="btn-alt" hidden></button>
+          <button type="button" class="btn primary" id="btn-act"></button>
+        </div>
+      </div>
+      <p id="card-empty">{{hudHint}}</p>
+      <div id="chips" role="group" aria-label="{{chips}}"></div>
+    </div>
+    <div id="count" aria-live="assertive"></div>
+  </div>
+
+  <!-- 暫停 -->
+  <section id="pause" class="overlay" hidden>
+    <div class="sheet small">
+      <h2>{{paused}}</h2>
+      <div class="actions">
+        <button type="button" class="btn primary" id="btn-resume">{{resume}}</button>
+        <button type="button" class="btn" data-home>{{quit}}</button>
+        <button type="button" class="btn" id="btn-music"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 結算檢討 -->
+  <section id="debrief" class="screen sheet-wrap"><div class="sheet wide" id="debrief-body"></div></section>
+
+  <!-- 分享成績 -->
+  <section id="share" class="screen sheet-wrap"><div class="sheet" id="share-body"></div></section>
+
+  <!-- 成績紀錄 -->
+  <section id="records" class="screen sheet-wrap">
+    <div class="sheet">
+      <h2>{{records}}</h2>
+      <p class="fine">{{recordsNote}}</p>
+      <p class="fine share" data-share="full" hidden><span></span> <button type="button" class="link"></button></p>
+      <p class="fine">{{external}}</p>
+      <div id="records-list"></div>
+      <div class="actions"><button type="button" class="btn" data-home>{{home}}</button></div>
+    </div>
+  </section>
+
+  <script type="module" src="{{base}}js/main.js"></script>
+</body>
+</html>

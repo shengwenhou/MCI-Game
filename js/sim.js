@@ -472,18 +472,18 @@ export class Sim {
     if (from === 'green') {
       p.sev = 'yellow';
       p.health = 0.75;
-      p.note = '重新檢傷：症狀加重，無法自行行走';
+      p.note = 'raised';
       p.raisedAt = this.t;
     } else if (from === 'yellow') {
       p.sev = 'red';
       p.health = 0.75;
-      p.note = '傷情惡化：脈搏細速，意識變差';
+      p.note = 'worsened';
       p.worsenedAt = this.t;
     } else {
       p.sev = 'black';
       p.health = 0;
       p.prep = 0;
-      p.note = '等待期間死亡';
+      p.note = 'died';
       p.diedAt = this.t;
     }
     p.cared = false;

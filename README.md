@@ -2,6 +2,15 @@
 
 後送官的決策訓練遊戲。用瀏覽器開啟即可遊玩，支援電腦、平板與手機，一局約 5 分鐘。
 
+| 語言 | 網址 |
+|---|---|
+| 中文 | <https://shengwenhou.github.io/MCI-Game/> |
+| 英文 | <https://shengwenhou.github.io/MCI-Game/en/> |
+| 日文 | <https://shengwenhou.github.io/MCI-Game/ja/> |
+| 泰文 | <https://shengwenhou.github.io/MCI-Game/th/> |
+
+四種語言的規則、計分與 3D 場景完全相同；街景與救護車維持中文，檢傷地墊、旗子、帳篷與白板會換成該語言。
+
 ## 教學目標
 
 掌握現場救護能量：車多時，輕傷可以跟著送；車少時，不要為輕傷多派一台車，但可以搭黃色的便車。
@@ -63,11 +72,12 @@
 
 - `?level=easy`、`?level=medium`、`?level=hard`：直接開啟指定難度
 - `?class=EMT115A`：標示課程代碼，成績統計可分班查看（代碼最多 20 個字，請勿使用學員姓名）
+- 各語言都能使用以上參數，例如 `/en/?class=EMT115A`；在選單切換語言時會一起帶過去
 - `?q=mid`：強制使用較省效能的畫質（手機會自動套用）；`?q=high`：強制使用完整畫質
 
 ## 匿名成績統計
 
-每局開始與結束時，各送出一筆匿名資料到指定的 Google 試算表：難度、總分與三個分項、死亡人數、過早送出的輕傷人數、共乘車次、車輛閒置秒數、這台裝置第幾局、課程代碼與規則版本。不含姓名、帳號與裝置識別碼，玩家可在說明頁或成績紀錄頁選擇不參加。
+每局開始與結束時，各送出一筆匿名資料到指定的 Google 試算表：難度、總分與三個分項、死亡人數、過早送出的輕傷人數、共乘車次、車輛閒置秒數、這台裝置第幾局、課程代碼、規則版本與語言。不含姓名、帳號與裝置識別碼，玩家可在說明頁或成績紀錄頁選擇不參加。
 
 `js/collect.js` 的 `COLLECT_URL` 留白時完全不啟用。設定方式見 `tools/成績收集設定步驟.md`。每局的明細只保存到學期結束（1 月 31 日與 7 月 31 日清除），之後只留統計結果。
 
@@ -85,7 +95,15 @@
 - Facebook 不允許網頁帶入圖片或代填貼文，所以貼文要由玩家複製後自己貼上。
 - 手機用系統的分享選單送出圖片；瀏覽器不支援，或在 Facebook、LINE 內建瀏覽器開啟時，改為長按圖片儲存。電腦則是下載圖片。
 - 分享選單只在 https 網址出現，用區域網路試玩時看不到。
-- 貼文內容與網址在 `js/share.js` 的 `postText` 與 `SITE`；改用自訂網域時要一起更新。
+- 貼文文字在 `js/lang/` 各語言檔的 `share`，網址在 `js/share.js` 的 `SITE`；改用自訂網域時要一起更新。
+
+## 修改文字與新增語言
+
+所有文字都在 `js/lang/`：`zh.js` 中文、`en.js` 英文、`ja.js` 日文、`th.js` 泰文，四個檔案的項目必須一致。
+
+- `index.html` 與 `en/`、`ja/`、`th/` 裡的網頁由 `tools/page.html` 產生，**不要直接修改**。改過 `tools/page.html`，或語言檔裡的 `page`、`tag`、`og` 等網頁文字後，執行 `node tools/pages.mjs`。
+- 分享到 Facebook、LINE 時的預覽圖是 `assets/share.jpg`（中文）與 `share-en.jpg`、`share-ja.jpg`、`share-th.jpg`。
+- 日文用語依東京都與總務省消防廳的公開資料；英文採美國 START 檢傷與 ICS 職稱。泰文用語參考泰國醫院的大量傷患計畫，但沒有找到泰國緊急醫療主管機關的文件，正式用於教學前請先由泰國的救護人員看過。
 
 ## 本機執行
 
@@ -96,16 +114,16 @@
 
 ## 資安設定
 
-`index.html` 開頭有兩道防護，更動外部資源時要一起更新：
+網頁開頭有兩道防護，寫在 `tools/page.html`，更動外部資源時要一起更新，再執行 `node tools/pages.mjs`：
 
 - **安全政策（CSP）**：只允許名單內的程式、字型與連線。新增外部來源時，要把網址加進名單，否則會被瀏覽器擋下。
 - **three.js 內容核對碼**：檔案內容與核對碼不符時，瀏覽器會拒絕執行（Chrome 127、Safari 18、Firefox 138 以上支援；更舊的瀏覽器照常執行，但沒有這層保護）。
 
 更換 three.js 版本的步驟：
 
-1. 修改 `js/three.js` 的版本號，以及 `index.html` 裡所有 three.js 網址。
-2. 算出新的核對碼，填入 `index.html` 的 `integrity`（前面加上 `sha384-`）：`curl -s 新檔案的網址 | openssl dgst -sha384 -binary | openssl base64 -A`
-3. `<script type="importmap">` 的內容只要改過一個字，CSP 裡的 `'sha256-…'` 也要重算：對兩個標籤之間的文字做 SHA-256，再轉為 Base64。沒有更新時遊戲仍可執行，但核對碼會失效，主控台會出現錯誤訊息。
+1. 修改 `js/three.js` 的版本號，以及 `tools/page.html` 裡所有 three.js 網址。
+2. 算出新的核對碼，填入 `tools/page.html` 的 `integrity`（前面加上 `sha384-`）：`curl -s 新檔案的網址 | openssl dgst -sha384 -binary | openssl base64 -A`
+3. `<script type="importmap">` 的內容只要改過一個字，CSP 裡的 `'sha256-…'` 也要重算：對兩個標籤之間的文字做 SHA-256，再轉為 Base64。沒有更新時遊戲仍可執行，但核對碼會失效，主控台會出現錯誤訊息。改完後執行 `node tools/pages.mjs`。
 4. 執行 `node tools/test.mjs --online`，確認核對碼與實際檔案相符。
 5. 故意把核對碼改錯一個字，確認遊戲會停在「無法下載 3D 元件」，再改回來。
 
@@ -118,7 +136,7 @@
 | 元件 | 版本 | 來源 | 授權 | 用途 |
 |---|---|---|---|---|
 | three.js | 0.170.0（固定） | jsDelivr，備援 unpkg | MIT | 3D 繪圖；載入時核對內容 |
-| Noto Sans TC | 由 Google 更新 | Google Fonts | SIL OFL 1.1 | 中文字型；無法載入時改用裝置內建字型 |
+| Noto Sans TC、Noto Sans、Noto Sans JP、Noto Sans Thai | 由 Google 更新 | Google Fonts | SIL OFL 1.1 | 各語言的字型；無法載入時改用裝置內建字型 |
 | Google Apps Script、Google 試算表 | 由 Google 更新 | Google | 服務條款 | 匿名成績統計 |
 | GitHub Pages | 由 GitHub 更新 | GitHub | 服務條款 | 發布網站 |
 
@@ -128,7 +146,7 @@
 
 ### 上線前檢查
 
-1. 執行 `node tools/test.mjs`，要顯示「全部通過」。測試涵蓋收件程式、送件條件、瀏覽器紀錄損壞、分享成績、網頁安全設定、公開檔案是否夾帶私人資料，以及試玩伺服器。不會寫入真實試算表。
+1. 執行 `node tools/test.mjs`，要顯示「全部通過」。測試涵蓋收件程式、送件條件、瀏覽器紀錄損壞、分享成績、四種語言是否一致、網頁安全設定、公開檔案是否夾帶私人資料，以及試玩伺服器。不會寫入真實試算表。
 2. 用瀏覽器實際玩一局，主控台沒有錯誤。
 3. 改過 `tools/collector.gs` 時，推送不會更新收件服務，要另外依 `tools/成績收集設定步驟.md` 發布新版本。
 4. 推送後開啟正式網址，確認已經是新版。
@@ -138,8 +156,10 @@
 - `js/levels.js`：難度、車輛數、傷患數、惡化時間等所有可調參數
 - `js/sim.js`：規則引擎；`js/scoring.js`：評分；`js/debrief.js`：結算檢討；`js/share.js`：截圖、成績卡與貼文
 - `js/world.js`：3D 場景總管；`js/stage.js` 街景與現場佈置、`js/fleet.js` 救護車與上下車流程、`js/crowd.js` 與 `js/walk.js` 人物動作與走動、`js/look.js` 天空、光線與畫面風格、`js/assets.js` 素材載入
+- `js/lang/`：各語言的文字（`old.js` 把 2026-12-28 以前只存中文句子的紀錄換成其他語言）；`js/i18n.js`：依網頁的語言載入對應的檔案
 - `assets/`：模型與貼圖，全部自製（含配樂），合計約 11 MB；原始產生腳本在 `3D/20261223_大傷後送遊戲素材/`
 - `js/collect.js`：匿名成績回傳；`tools/collector.gs`：Google 試算表端的收件與分布圖
+- `tools/page.html`、`tools/pages.mjs`：四種語言的網頁樣板與產生程式
 - `tools/viewer.html`、`tools/crowd.html`：檢視模型與人物動作
 - `tools/test.mjs`：資安與收件測試，上線前執行（`node tools/test.mjs`）
 - `tools/balance.mjs`：以模擬玩家檢查各難度是否獎勵正確決策（`node tools/balance.mjs [局數] [每個動作幾秒] [難度]`）

@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
+<!-- 本頁由 tools/pages.mjs 產生，請改 tools/page.html 或 js/lang/，不要直接修改 -->
 <head>
   <meta charset="UTF-8">
   <!-- 安全政策：只允許下列來源的程式、字型與連線。新增外部來源時要同步更新，做法見 README「資安設定」 -->
@@ -11,6 +12,11 @@
   <meta name="theme-color" content="#18242e">
   <meta name="description" content="後送官訓練遊戲：在有限的救護車與救護員之間，決定誰先送、輕傷何時送。">
   <title>大量傷患後送訓練</title>
+  <link rel="alternate" hreflang="zh-Hant" href="https://shengwenhou.github.io/MCI-Game/">
+  <link rel="alternate" hreflang="en" href="https://shengwenhou.github.io/MCI-Game/en/">
+  <link rel="alternate" hreflang="ja" href="https://shengwenhou.github.io/MCI-Game/ja/">
+  <link rel="alternate" hreflang="th" href="https://shengwenhou.github.io/MCI-Game/th/">
+  <link rel="alternate" hreflang="x-default" href="https://shengwenhou.github.io/MCI-Game/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_TW">
   <meta property="og:url" content="https://shengwenhou.github.io/MCI-Game/">
@@ -35,6 +41,7 @@
   <!-- 片頭與主選單：片頭只顯示標題，點一下後選單才進場 -->
   <main id="menu" class="screen">
     <button type="button" id="btn-enter"><b>點一下開始</b><small>有音樂，進入後可從右上角關閉</small></button>
+    <nav id="langs" aria-label="語言"><span lang="zh-Hant" aria-current="true">中文</span><a href="en/" lang="en" hreflang="en">English</a><a href="ja/" lang="ja" hreflang="ja">日本語</a><a href="th/" lang="th" hreflang="th">ไทย</a></nav>
     <button type="button" id="menu-mute" data-mute title="聲音（M）"></button>
     <div class="menu-copy">
       <h1>大量傷患<br>後送訓練</h1>
@@ -64,7 +71,7 @@
         <div>
           <dt>點傷患，再派車</dt>
           <dd>紅黃處置完成後儘速送。輕傷送不送，看現場還剩多少車與人。
-            <span class="legend"><i class="mk ready"></i>可以送<i class="mk treat"></i>處置中<i class="mk alone"></i>無人照顧</span></dd>
+            <span class="legend"><span><i class="mk ready"></i>可以送</span><span><i class="mk treat"></i>處置中</span><span><i class="mk alone"></i>無人照顧</span></span></dd>
         </div>
         <div>
           <dt>輕傷可以共乘</dt>
@@ -75,6 +82,7 @@
           <dd>點選後覆蓋，交由警方處理。</dd>
         </div>
       </dl>
+      <p class="fine origin"></p>
       <p class="fine share" data-share="brief" hidden><span></span> <button type="button" class="link"></button></p>
       <div class="actions">
         <button type="button" class="btn primary" id="btn-go">開始後送</button>
@@ -89,7 +97,7 @@
     <header id="top">
       <div class="clock"><b id="clock">4:30</b><span>剩餘時間</span></div>
       <div class="meter" id="fleet">
-        <p>可派救護車 <b id="cars-n">0</b> 台</p>
+        <p data-unit="台">可派救護車 <b id="cars-n">0</b> 台</p>
         <ul id="pips" aria-hidden="true"></ul>
       </div>
       <div class="meter" id="care">
@@ -104,7 +112,7 @@
     </header>
     <div id="radio" role="status" aria-live="polite"></div>
     <div id="toasts" role="status" aria-live="polite"></div>
-    <button type="button" id="btn-view" title="回正視角（R）" aria-label="回正視角" hidden></button>
+    <button type="button" id="btn-view" title="回正視角（R）" hidden></button>
 
     <div id="dock">
       <div id="card" hidden>
@@ -131,7 +139,7 @@
       <div class="actions">
         <button type="button" class="btn primary" id="btn-resume">繼續</button>
         <button type="button" class="btn" data-home>結束並回主選單</button>
-        <button type="button" class="btn" id="btn-music">配樂：開</button>
+        <button type="button" class="btn" id="btn-music"></button>
       </div>
     </div>
   </section>

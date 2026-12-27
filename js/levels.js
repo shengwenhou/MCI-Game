@@ -33,10 +33,10 @@ export const TURN = {
   greenUp: 0.25,       // 無人照顧的綠色歸零時，加重為黃色的比例；其餘自行離開
 };
 
+// 難度名稱與說明等文字在 js/lang/
 export const LEVELS = {
   easy: {
-    key: 'easy', name: '簡單', theme: '車輛充足，適合練習', sky: 'day',
-    brief: '十台救護車陸續到場，運能充足。紅黃都送出之後，綠區的輕傷該怎麼辦？',
+    key: 'easy', sky: 'day',
     fleet: 10, startCars: 4, carInterval: 5, cycle: 40, opening: 6,
     patients: { red: 6, yellow: 8, green: 25, black: 2 },
     lastArrival: 212,
@@ -47,8 +47,7 @@ export const LEVELS = {
     ],
   },
   medium: {
-    key: 'medium', name: '中等', theme: '車況多變', sky: 'dusk',
-    brief: '五台救護車起步，途中會有增援，也會被調走。同一位輕傷傷患，此刻該不該送，答案會變。',
+    key: 'medium', sky: 'dusk',
     fleet: 5, startCars: 3, carInterval: 8, cycle: 60, opening: 4,
     patients: { red: 8, yellow: 9, green: 17, black: 2 },
     lastArrival: 192,
@@ -67,8 +66,7 @@ export const LEVELS = {
     ],
   },
   hard: {
-    key: 'hard', name: '困難', theme: '車輛不足', sky: 'night',
-    brief: '只有四台救護車。每為輕傷派一台車，現場就少一台車、兩名救護員。先問自己：下一名紅色出來時，還有車嗎？',
+    key: 'hard', sky: 'night',
     fleet: 4, startCars: 2, carInterval: 9, cycle: 50, opening: 4,
     patients: { red: 7, yellow: 7, green: 18, black: 3 },
     lastArrival: 195,
@@ -90,36 +88,16 @@ export const LEVELS = {
   },
 };
 
+// 救護車呼號；各語言顯示的寫法在 js/lang/ 的 car
 export const CALLSIGNS = [
   '中正91', '泉州91', '華山91', '城中91', '忠孝91', '古亭91', '雙園91', '龍山91',
   '萬芳91', '木柵91', '景美91', '信義91', '板橋91', '新店91', '永和91', '三重91',
 ];
 
-// 傷情卡敘述：依 START 檢傷邏輯撰寫，僅供情境呈現
+// 傷情代碼：敘述在 js/lang/ 的 notes；順序對應 js/world.js 的包紮與姿勢，不能調換
 export const NOTES = {
-  red: [
-    '大腿大量出血，已上止血帶，脈搏細速',
-    '呼吸每分鐘 34 次，單側呼吸音減弱',
-    '意識不清，無法遵從指令',
-    '骨盆不穩定，摸不到橈動脈脈搏',
-    '顏面灼傷、聲音沙啞，疑吸入性灼傷',
-    '腹部鈍傷，微血管充填時間超過 2 秒',
-  ],
-  yellow: [
-    '閉鎖性股骨骨折，生命徵象穩定',
-    '前臂開放性骨折，遠端循環正常',
-    '背部疼痛無法行走，四肢可活動',
-    '二度燒傷約 12% 體表面積，呼吸平順',
-    '腹部壓痛，可遵從指令，血壓正常',
-    '小腿變形無法站立，已固定',
-  ],
-  green: [
-    '雙膝擦傷，可自行行走',
-    '手腕扭傷，可自行行走',
-    '前額小撕裂傷，已止血',
-    '過度換氣，症狀已緩解',
-    '手臂挫傷，活動正常',
-    '踝部扭傷，可跛行',
-  ],
-  black: ['無呼吸，打開呼吸道後仍無呼吸'],
+  red: ['tourniquet', 'chest', 'altered', 'pelvis', 'airwayBurn', 'abdomen'],
+  yellow: ['femur', 'forearm', 'back', 'burn', 'belly', 'leg'],
+  green: ['knees', 'wrist', 'forehead', 'hyperventilation', 'arm', 'ankle'],
+  black: ['apnea'],
 };

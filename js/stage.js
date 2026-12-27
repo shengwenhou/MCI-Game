@@ -1,13 +1,17 @@
 // 場景佈置：街口、街屋、行道樹、地墊與現場設施。只處理「不隨規則變動」的東西。
 import T from './three.js';
+import { t } from './i18n.js';
 import { canvasTex, solidMat, solidPatch, Decals, softTex, boxTex } from './look.js';
 
-// 場景裡用程式繪製的字，開場先載入這些字的字型
-export const STAGE_TEXT = '紅黃綠黑區第一二三優先危急緊輕傷死亡不後送組檢站大量病患紀錄時間車號往';
-export const FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
-const MAT_TEXT = {
-  red: ['紅區', '第一優先', '危急'], yellow: ['黃區', '第二優先', '緊急'], green: ['綠區', '第三優先', '輕傷'], black: ['黑區', '死亡', '不後送'],
-};
+// 地墊、旗子、帳篷與白板上的字隨語言改變；街景與車輛是貼圖，維持中文
+const TEXT = t.scene;
+export const FONT = t.font;
+// 設定字型；放不下時縮小到剛好
+function fit(c, text, weight, size, max) {
+  c.font = `${weight} ${size}px ${FONT}`;
+  const w = c.measureText(text).width;
+  if (w > max) c.font = `${weight} ${(size * max) / w}px ${FONT}`;
+}
 const MAT_FILL = { red: '#c4161c', yellow: '#f2b80f', green: '#0f8f45', black: '#1e2125' };
 
 // 橫式與直式畫面使用不同的現場配置，讓手機也看得清楚
@@ -588,14 +592,14 @@ export class Stage {
       this.inst(g.tent2, this.solid, [M4(4.4, 0, -11.2, 0.04)], opt);
       this.inst(g.table, this.solid, [M4(4.4, 0, -11.0, Math.PI), M4(ox - 2.9, 0, oz - 1.95, 0.05)], opt);
       this.inst(g.tent, this.solid, [M4(ox - 2.9, 0, oz - 2.1, 0.05)], opt);
-      G.add(this._roofText('後送組', ox - 2.9, oz - 2.1, 0.05, '#ffffff'));
+      G.add(this._roofText(TEXT.transport, ox - 2.9, oz - 2.1, 0.05, '#ffffff'));
       this.inst(g.chair, this.solid, [M4(3.9, 0, -11.9, 0.3), M4(4.9, 0, -11.95, -0.2), M4(ox - 3.15, 0, oz - 2.8, 0.3), M4(ox - 2.45, 0, oz - 2.9, -0.4)], opt);
-      G.add(this._roofText('檢傷站', 4.4, -11.2, 0.04, '#b3201c'));
+      G.add(this._roofText(TEXT.triage, 4.4, -11.2, 0.04, '#b3201c'));
       this.shade.put(4.4, -11.2, 4.2, 4.2); this.shade.put(ox - 2.9, oz - 2.1, 4.2, 4.2);
     } else {
       this.inst(g.tent2, this.solid, [M4(4.6, 0, -13.2, 0.04)], opt);
       this.inst(g.table, this.solid, [M4(4.6, 0, -13.0, Math.PI)], opt);
-      G.add(this._roofText('檢傷站', 4.6, -13.2, 0.04, '#b3201c'));
+      G.add(this._roofText(TEXT.triage, 4.6, -13.2, 0.04, '#b3201c'));
       this.shade.put(4.6, -13.2, 4.2, 4.2);
     }
     this.inst(g.boardstand, this.solid, [M4(ox - 0.15, 0, oz - 0.95, 0.5)], opt);
@@ -677,13 +681,13 @@ export class Stage {
   _flag(sev, x, z, s) {
     const w = 1.05; const h = 0.66;
     const g = new T.PlaneGeometry(w, h, 16, 6).translate(w / 2 + 0.02, 0, 0);
-    const [a, b] = MAT_TEXT[sev];
+    const [a, b] = TEXT.mats[sev];
     const map = canvasTex(420, 264, (c, W, H) => {
       c.fillStyle = MAT_FILL[sev]; c.fillRect(0, 0, W, H);
       c.fillStyle = sev === 'yellow' ? '#2b2205' : '#fff';
       c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.font = `900 128px ${FONT}`; c.fillText(a, W / 2, 104);
-      c.font = `700 52px ${FONT}`; c.fillText(b, W / 2, 210);
+      fit(c, a, 900, 128, W - 40); c.fillText(a, W / 2, 104);
+      fit(c, b, 700, 52, W - 40); c.fillText(b, W / 2, 210);
     });
     const mat = new T.MeshStandardMaterial({ map, roughness: 0.7, side: T.DoubleSide });
     mat.onBeforeCompile = (sh) => {
@@ -703,7 +707,7 @@ export class Stage {
 
   // 帳篷前坡的組別字樣
   _roofText(text, x, z, ry, ink) {
-    const map = canvasTex(640, 200, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = ink; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = `900 176px ${FONT}`; c.fillText(text, w / 2, h / 2 + 8); });
+    const map = canvasTex(640, 200, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = ink; c.textAlign = 'center'; c.textBaseline = 'middle'; fit(c, text, 900, 176, w - 16); c.fillText(text, w / 2, h / 2 + 8); });
     const o = new T.Mesh(new T.PlaneGeometry(1.75, 0.55).rotateX(-Math.PI / 2 + 0.46), new T.MeshStandardMaterial({ map, transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 }));
     o.position.set(x + Math.sin(ry) * 1.0, 2.40, z + Math.cos(ry) * 1.0);
     o.rotation.y = ry;
@@ -799,8 +803,13 @@ function drawMat(g, w, h, sev, res) {
   g.strokeRect(f, f, w - 2 * f, h - 2 * f);
   g.fillStyle = ink;
   g.textBaseline = 'middle';
-  const [a, b, c] = MAT_TEXT[sev];
-  const S = res * Math.min(0.72, (w / res) * 0.12);
+  const [a, b, c] = TEXT.mats[sev];
+  let S = res * Math.min(0.72, (w / res) * 0.12);
+  // 外文較長：略為縮小；縮太多就省略右側的字，手機上才看得清楚。四塊地墊一致
+  const wide = (words) => words.reduce((n, x, i) => { g.font = `900 ${S * (i ? 0.52 : 1)}px ${FONT}`; return n + g.measureText(x).width + (i ? S * 0.34 : 0); }, 0);
+  const room = w - 2 * f - res * 0.36;
+  const all = Object.values(TEXT.mats).every((x) => wide(x) * 0.8 <= room);
+  S *= Math.min(1, room / wide(all ? [a, b, c] : [a, b]));
   const y = f + res * 0.07 + S * 0.58;
   g.textAlign = 'left';
   g.font = `900 ${S}px ${FONT}`;
@@ -809,8 +818,7 @@ function drawMat(g, w, h, sev, res) {
   g.font = `900 ${S * 0.52}px ${FONT}`;
   g.fillText(b, f + res * 0.18 + wa + S * 0.34, y + S * 0.16);
   g.textAlign = 'right';
-  g.font = `900 ${S * 0.52}px ${FONT}`;
-  g.fillText(c, w - f - res * 0.18, y + S * 0.16);
+  if (all) g.fillText(c, w - f - res * 0.18, y + S * 0.16);
   g.globalAlpha = 1;
   // 雞眼扣
   const eye = (x, yy) => {
@@ -825,12 +833,13 @@ function drawMat(g, w, h, sev, res) {
 
 function drawBoard(g, w, h) {
   g.fillStyle = '#f7f9f8'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#1c2f68'; g.font = `900 58px ${FONT}`; g.textBaseline = 'middle'; g.fillText('大量傷病患後送紀錄', 28, 50);
+  g.fillStyle = '#1c2f68'; g.textBaseline = 'middle'; fit(g, TEXT.board, 900, 58, w - 56); g.fillText(TEXT.board, 28, 50);
   g.strokeStyle = '#5a7ea8'; g.lineWidth = 3;
   for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(24, 96 + i * 62); g.lineTo(w - 24, 96 + i * 62); g.stroke(); }
   for (const x of [24, 210, 400, 590, w - 24]) { g.beginPath(); g.moveTo(x, 96); g.lineTo(x, 592); g.stroke(); }
-  g.fillStyle = '#1c2f68'; g.font = `700 36px ${FONT}`;
-  ['時間', '車號', '檢傷', '送往'].forEach((t, i) => g.fillText(t, [70, 262, 452, 700][i], 129));
+  g.fillStyle = '#1c2f68'; g.textAlign = 'center';
+  TEXT.boardCols.forEach((x, i) => { fit(g, x, 700, 36, [170, 174, 174, 300][i]); g.fillText(x, [106, 298, 488, 736][i], 129); });
+  g.textAlign = 'left';
   const col = ['#c4161c', '#c4161c', '#e2a80d', '#c4161c', '#0f8f45'];
   col.forEach((c, i) => {
     const y = 190 + i * 62;

@@ -82,7 +82,7 @@ function collector({ data = 0, starts = 0, missing = [], locked = false, broken 
 }
 
 const START = { k: 'start', level: 'easy', n: 1, nl: 1, cls: '', v: 'v2026.12.23' };
-const END = { k: 'end', level: 'hard', n: 3, nl: 1, total: 100, grade: 'A', rescue: 50, timing: 30, scene: 20, died: 0, early: 0, shared: 9, idle: 0, cls: 'EMT115A', v: 'v2026.12.23' };
+const END = { k: 'end', lang: 'en', level: 'hard', n: 3, nl: 1, total: 100, grade: 'A', rescue: 50, timing: 30, scene: 20, died: 0, early: 0, shared: 9, idle: 0, cls: 'EMT115A', v: 'v2026.12.23' };
 const FORMAT = '1,0,0,0,0';          // 拒收原因：格式不符
 const VALUE = '0,1,0,0,0';           // 拒收原因：數值不合理
 
@@ -133,6 +133,15 @@ await group('收件端：異常資料', () => {
   reject('未知類型', { ...END, k: 'x' }, FORMAT);
   reject('類型為陣列', { ...END, k: ['end'] }, FORMAT);
   check('沒有傳入內容', collector().raw.doPost(), 'ignored');
+  reject('語言不在清單內', { ...END, lang: 'fr' }, FORMAT);
+  reject('語言為 __proto__', JSON.stringify(END).replace('"lang":"en"', '"lang":"__proto__"'), FORMAT);
+  reject('語言為陣列', { ...END, lang: ['en'] }, FORMAT);
+  reject('語言放公式', { ...END, lang: '=1+1' }, FORMAT);
+  for (const [lang, name] of [['zh', '中文'], ['en', '英文'], ['ja', '日文'], ['th', '泰文'], [undefined, '中文']]) {
+    const c = collector();
+    c.post({ ...END, lang }); c.post({ ...START, lang });
+    check(`語言 ${lang || '未填'}：寫在最後一欄`, [c.tabs['成績'].rows[0].length, c.tabs['成績'].rows[0][15], c.tabs['開始'].rows[0].length, c.tabs['開始'].rows[0][6]], [16, name, 7, name]);
+  }
 });
 
 await group('收件端：頻率、容量與故障', () => {
@@ -171,25 +180,36 @@ await group('收件端：頻率、容量與故障', () => {
 });
 
 await group('收件端：重跑 setup 不動到資料', () => {
-  // 記錄 setup 對試算表做的每個動作；tabs 為 [名稱, 已使用欄數, 最大欄數]
+  // 記錄 setup 對試算表做的每個動作；tabs 為 [名稱, 已使用欄數, 最大欄數, 「語言」欄目前的內容（含標題）]
   const run = (...tabs) => {
     const log = [];
+    const states = {};
     const chain = (name) => new Proxy(() => {}, {
       get: (_, k) => (...a) => {
-        if (k === 'getValues') return [['EMT115A'], [true], ['v2026.12.23']];
+        if (k === 'getValues') return [['EMT115A'], [true], ['v2026.12.23'], ['日文']];
         log.push([name, k, a]);
         return chain(name);
       },
     });
-    const sheet = ([name, used, max]) => new Proxy({}, {
-      get: (_, k) => (...a) => {
-        if (k === 'getCharts') return [1, 2, 3];
-        const known = { getName: name, getLastColumn: used, getMaxColumns: max, getLastRow: name === '工作表1' ? 0 : 9 };
-        if (k in known) return known[k];
-        log.push([name, k, a]);
-        return chain(k === 'getRange' ? `${name}!${a.join()}` : name);
-      },
-    });
+    const sheet = ([name, used, max, cells = ['', '', '', '']]) => {
+      const st = { used, max, cells };
+      states[name] = st;
+      return new Proxy({}, {
+        get: (_, k) => (...a) => {
+          if (k === 'getCharts') return [1, 2, 3];
+          const known = { getName: name, getLastColumn: st.used, getMaxColumns: st.max, getLastRow: name === '工作表1' ? 0 : 4 };
+          if (k in known) return known[k];
+          log.push([name, k, a]);
+          if (k === 'insertColumnsAfter') st.max += a[1];
+          if (k === 'insertColumnAfter') { st.max += 1; st.used += 1; st.cells = ['', '', '', '']; }
+          if (k === 'deleteColumns') st.max -= a[1];
+          if (k === 'getRange' && a.length === 4 && a[0] === 1 && a[3] === 1) {              // 「語言」欄
+            return { getValues: () => st.cells.map((v) => [v]), setValues: (v) => { st.cells = v.map((x) => x[0]); st.used = Math.max(st.used, a[1]); log.push([name, 'fill', [a[1]]]); } };
+          }
+          return chain(k === 'getRange' ? `${name}!${a.join()}` : name);
+        },
+      });
+    };
     const list = tabs.map(sheet);
     const book = {
       setSpreadsheetTimeZone() {}, setActiveSheet() {}, getSheets: () => list,
@@ -202,14 +222,22 @@ await group('收件端：重跑 setup 不動到資料', () => {
     vm.runInContext(SCRIPT, ctx);
     ctx.setup();
     // 只列出會增刪內容的動作；「分布」本來就會重建，不必列
-    const acts = log.filter(([n, k]) => n !== '分布' && /^(insertSheet|deleteSheet|delete\w+|clear\w*)$/.test(k)).map(([n, k, a]) => `${n} ${k} ${a.join()}`.trim());
-    return { acts, kept: log.filter(([n, k]) => n === '分布!B3:B5' && k === 'setValues').map((x) => x[2][0]) };
+    const acts = log.filter(([n, k]) => !n.startsWith('分布') && /^(insert\w+|delete\w+|clear\w*|fill)$/.test(k)).map(([n, k, a]) => `${n} ${k} ${a.join()}`.trim());
+    return { acts, kept: log.filter(([n, k]) => n === '分布!B3:B6' && k === 'setValues').map((x) => x[2][0]), states };
   };
-  const r = run(['分布', 4, 26], ['成績', 15, 26], ['開始', 6, 26]);
-  check('舊版試算表：只刪右側空白欄、補上「拒收」', r.acts, ['成績 deleteColumns 16,11', '開始 deleteColumns 7,20', '拒收 insertSheet', '拒收 deleteColumns 7,20']);
-  check('保留原本的篩選條件', r.kept, [[['EMT115A'], [true], ['v2026.12.23']]]);
-  check('重跑一次：沒有增刪', run(['分布', 4, 26], ['成績', 15, 15], ['開始', 6, 6], ['拒收', 6, 6]).acts, []);
-  check('右側有您的筆記時，不刪欄位', run(['分布', 4, 26], ['成績', 18, 26], ['開始', 6, 6], ['拒收', 6, 6]).acts, []);
+  const zh = ['語言', '中文', '中文', '中文'];
+  let r = run(['分布', 4, 26], ['成績', 15, 26], ['開始', 6, 26]);
+  check('最早的試算表：補上「語言」與「拒收」，只刪右側空白欄', r.acts, ['成績 fill 16', '成績 deleteColumns 17,10', '開始 fill 7', '開始 deleteColumns 8,19', '拒收 insertSheet', '拒收 deleteColumns 7,20']);
+  check('保留原本的篩選條件', r.kept, [[['EMT115A'], [true], ['v2026.12.23'], ['日文']]]);
+  r = run(['分布', 4, 26], ['成績', 15, 15], ['開始', 6, 6], ['拒收', 6, 6]);
+  check('目前線上的試算表：加一欄，舊資料補成中文', [r.acts, r.states['成績'].cells, r.states['開始'].cells], [['成績 insertColumnsAfter 15,1', '成績 fill 16', '開始 insertColumnsAfter 6,1', '開始 fill 7'], zh, zh]);
+  check('重跑一次：沒有增刪', run(['分布', 4, 26], ['成績', 16, 16, zh], ['開始', 7, 7, zh], ['拒收', 6, 6]).acts, []);
+  r = run(['分布', 4, 26], ['成績', 16, 16, ['', '', '英文', '日文']], ['開始', 7, 7, zh], ['拒收', 6, 6]);
+  check('先部署、後執行 setup：保留已收到的語言', [r.acts, r.states['成績'].cells], [['成績 fill 16'], ['語言', '中文', '英文', '日文']]);
+  r = run(['分布', 4, 26], ['成績', 18, 26, ['備註', '', '重考', '']], ['開始', 7, 7, zh], ['拒收', 6, 6]);
+  check('右側有您的筆記時，往右移一欄，不覆蓋也不刪', [r.acts, r.states['成績'].cells], [['成績 insertColumnAfter 15', '成績 fill 16'], zh]);
+  r = run(['分布', 4, 26], ['成績', 18, 26, ['', '', '重考', '']], ['開始', 7, 7, zh], ['拒收', 6, 6]);
+  check('筆記沒有標題時也一樣', r.acts, ['成績 insertColumnAfter 15', '成績 fill 16']);
   check('全新試算表：只刪空白的預設工作表', run(['工作表1', 0, 26]).acts.filter((x) => x.includes('deleteSheet')), ['工作表1 deleteSheet']);
 });
 
@@ -256,8 +284,8 @@ await group('送件端：只在該送的時候送、只送該送的欄位', asyn
   const b = await browser(GAME, '?class=EMT115A%3Cimg%3E');
   b.start(LEVELS.easy); b.end(LEVELS.easy, RESULT);
   check('課程代碼去除符號', b.sent.map((x) => x.body.cls), ['EMT115Aimg', 'EMT115Aimg']);
-  check('開始時送出的欄位', Object.keys(b.sent[0].body), ['k', 'level', 'n', 'nl', 'cls', 'v']);
-  check('結束時送出的欄位', Object.keys(b.sent[1].body), ['k', 'level', 'n', 'nl', 'total', 'grade', 'rescue', 'timing', 'scene', 'died', 'early', 'shared', 'idle', 'cls', 'v']);
+  check('開始時送出的欄位', Object.keys(b.sent[0].body), ['k', 'level', 'n', 'nl', 'cls', 'lang', 'v']);
+  check('結束時送出的欄位', Object.keys(b.sent[1].body), ['k', 'level', 'n', 'nl', 'total', 'grade', 'rescue', 'timing', 'scene', 'died', 'early', 'shared', 'idle', 'cls', 'lang', 'v']);
   check('不帶登入資訊與來源網址', b.sent.map(({ options: o }) => [o.credentials, o.referrerPolicy]), [['omit', 'no-referrer'], ['omit', 'no-referrer']]);
 });
 
@@ -306,7 +334,7 @@ await group('真實規則引擎的成績不會被拒收', async () => {
         b.end(level, r);
         games++;
         grades.add(r.grade);
-        for (const { body } of b.sent) { c.clock.t += 1000; if (c.post(body) !== 'ok') refused.push(`${level.name} ${name} ${JSON.stringify(body)}`); }
+        for (const { body } of b.sent) { c.clock.t += 1000; if (c.post(body) !== 'ok') refused.push(`${level.key} ${name} ${JSON.stringify(body)}`); }
       }
     }
   }
@@ -314,7 +342,7 @@ await group('真實規則引擎的成績不會被拒收', async () => {
   check('開始與成績都寫入', [c.tabs['開始'].rows.length, c.tabs['成績'].rows.length], [games, games]);
   check('四種等級都測到', [...grades].sort(), ['A', 'B', 'C', 'D']);
   const width = (name) => [...new Set(c.tabs[name].rows.map((r) => r.length))];
-  check('欄數與標題相同', [width('成績'), width('開始')], [[15], [6]]);
+  check('欄數與標題相同', [width('成績'), width('開始')], [[16], [7]]);
 
   // 等級分界寫在兩個地方，改了一邊要記得改另一邊
   const cut = (src) => [...src.matchAll(/>= (\d+)(?: \?|\) grade =) '([ABC])'/g)].map((m) => m[2] + m[1]);
@@ -379,6 +407,81 @@ await group('分享成績：截圖時機、說明文字與貼文', async () => {
   check('分享程式不對外連線，也不載入 Facebook 的程式', text('js/share.js').match(/\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|connect\.facebook|import\(/g), null);
 });
 
+await group('四種語言', async () => {
+  const { build, LANGS } = await load('tools/pages.mjs');
+  const { CALLSIGNS, NOTES } = await load('js/levels.js');
+  const all = {};
+  for (const k of LANGS) all[k] = (await load(`js/lang/${k}.js`)).default;
+
+  // 結構：每一項的路徑、類型與參數個數都要與中文相同
+  const shape = (o, at = '') => Object.entries(o).flatMap(([k, v]) => {
+    const here = `${at}.${k}`;
+    if (Array.isArray(v)) return [`${here}[${v.length}]`];
+    if (v && typeof v === 'object') return shape(v, here);
+    return [`${here}:${typeof v}${typeof v === 'function' ? v.length : ''}`];
+  }).sort();
+  const base = shape(all.zh);
+  const other = LANGS.slice(1);
+  for (const k of other) {
+    const mine = shape(all[k]);
+    // 函式少用幾個參數是允許的（例如英文的「即將進場」不分單複數），所以參數只檢查不能更多
+    const bare = (x) => x.replace(/(function)\d/, '$1');
+    const names = base.map(bare);
+    check(`${k}：項目與中文相同`, [names.filter((x) => !mine.map(bare).includes(x)), mine.map(bare).filter((x) => !names.includes(x))], [[], []]);
+  }
+  const strings = (o) => (typeof o === 'string' ? [o] : typeof o === 'function' ? [o.toString()] : Object.values(o).flatMap(strings));
+  for (const k of ['en', 'th']) check(`${k}：沒有漏翻的中文`, strings(all[k]).filter((x) => /[\u3400-\u9fff]/.test(x)), []);
+  check('英文沒有容易誤讀的說法（種族、未成年）', strings(all.en).filter((x) => /\b(black|minor) patients?\b|\ba black\b|\bblacks\b/i.test(x)), []);
+  check('日文沒有中文專用字', strings(all.ja).filter((x) => /[傷]患|救護車|檢傷|後送|處置|沒有|這/.test(x)), []);
+  check('沒有空白的文字', LANGS.map((k) => shape(all[k]).length && Object.entries(all[k].page).filter(([n, v]) => v === '' && !['origin', 'carUnit'].includes(n)).map(([n]) => n)), LANGS.map(() => []));
+
+  const codes = [...Object.values(NOTES).flat(), 'raised', 'worsened', 'died'].sort();
+  check('傷情代碼都有敘述', LANGS.filter((k) => JSON.stringify(Object.keys(all[k].notes).sort()) !== JSON.stringify(codes)), []);
+  check('英文與泰文的呼號都有拼音', ['en', 'th'].flatMap((k) => CALLSIGNS.map(all[k].car)).filter((x) => !/^[A-Z][a-z]+ 91$/.test(x)), []);
+
+  // 每種檢討都實際產生一次
+  const why = { n: 2, at: '1:00', t: '2:00', car: '中正91', sev: 'red', minor: true, died: true, all: 5, grade: 'B' };
+  const words = (k) => Object.values(all[k].insight).flatMap((f) => { const x = f(why); return [x, all[k].gradeA(...x, true), all[k].gradeB(...x)]; });
+  check('檢討文字完整', LANGS.filter((k) => words(k).some((x) => x.length !== 2 || x.some((v) => typeof v !== 'string' || !v || /undefined|NaN|\[object/.test(v)))), []);
+
+  // 2026-12-28 以前的紀錄只有中文句子，要能還原成代碼。以下句子取自當時上線的版本，不要跟著 zh.js 修改
+  const { oldWhy } = await load('js/lang/old.js');
+  const took = '1:05 派「中正91」載走 2 名輕傷傷患。1:30 有紅色傷患可以送了，現場卻沒有車，這台車還沒回來。';
+  const old = [
+    ['B', '大致掌握，但輕傷太早占走了車', `${took}這名傷患後來在等待中死亡。全場共有 5 名輕傷在沒有餘裕時送出。`, { id: 'taken', minor: true, at: '1:05', car: '中正91', n: 2, t: '1:30', sev: 'red', died: true, all: 5, grade: 'B' }],
+    ['C', '黑色占走了車', '0:20 派「中正91」載走一名黑色傷患。0:40 有黃色傷患可以送了，現場卻沒有車，這台車還沒回來。', { id: 'taken', minor: false, at: '0:20', car: '中正91', n: 1, t: '0:40', sev: 'yellow', died: false, all: 0 }],
+    ['B', '大致掌握，但車輛閒置，輕傷卻還在等', '現場有餘裕的車，累計 95 秒沒有拿來送輕傷。輕傷留在現場同樣占用救護員，車多時就該跟著送。', { id: 'idle', n: 95, grade: 'B' }],
+    ['A', '現場救護能量掌握得當', '紅黃都送出了。最值得改進的一點，黑色傷患尚未處理：還有 3 名黑色傷患沒有覆蓋並交給警方。', { id: 'uncovered', n: 3, grade: 'A', allSent: true }],
+    ['D', '輕傷送得太早', '有 4 名輕傷是在現場沒有餘裕時送出的。這次沒有直接造成紅黃傷患等車，但下一次未必這麼幸運。', { id: 'rushed', n: 4 }],
+    ['C', '黑色不需要救護車', '有 2 台次的救護車載了黑色傷患。這些車次原本可以留給紅色與黃色。', { id: 'waste', n: 2 }],
+    ['C', '紅色可以更快送出', '紅色處置完成、現場也有車，合計仍多等了 164 秒。傷患頭上出現勾號，就代表可以送。', { id: 'slowRed', n: 164 }],
+    ['C', '先紅後黃', '有 3 次把車給了黃色，當時還有紅色在等車。', { id: 'order', n: 3 }],
+    ['B', '後送時機大致正確，但還有重傷留在現場', '結束時仍有 2 名紅黃傷患沒有送出。紅黃處置完成後，要最先使用現場的車。', { id: 'remain', n: 2 }],
+    ['A', '現場救護能量掌握得當', '有 1 名傷患在照顧下仍然惡化死亡，當時沒有機會送走，不扣分。檢傷結果會變，持續重新評估才能及早發現。', { id: 'spared', n: 1 }],
+    ['B', '後送時機大致正確，但仍有人沒等到車', '盡早送出已處置完成的紅色，並注意現場救護員是否足夠照顧其他人。', { id: 'died' }],
+    ['A', '現場救護能量掌握得當', '紅黃都及時送出，輕傷則在車輛有餘裕時才送。', { id: 'perfect' }],
+    ['A', '標題', '說明', null],
+  ];
+  const sorted = (o) => o && Object.fromEntries(Object.entries(o).sort());
+  for (const [grade, title, text, want] of old) check(`舊紀錄可以換成其他語言：${title}`, sorted(oldWhy({ grade, title, text })), sorted(want));
+
+  // 網頁
+  const pages = await build();
+  check('網頁與 tools/page.html、語言檔同步（不符時執行 node tools/pages.mjs）', pages.filter(({ file, html }) => !fs.existsSync(path.join(ROOT, file)) || text(file) !== html).map((x) => x.file), []);
+  const part = (re) => new Set(pages.map(({ html }) => JSON.stringify(html.match(re)))).size;
+  check('四頁的安全政策、元件核對碼與按鈕編號相同', [part(/Content-Security-Policy" content="[^"]+"/), part(/<script type="importmap">[\s\S]*?<\/script>/), part(/ id="[^"]+"/g)], [1, 1, 1]);
+  check('四頁互相連結', pages.map(({ file, html }) => {
+    const at = new URL(file.replace('index.html', ''), 'https://x.test/');
+    return [...html.match(/<nav id="langs"[\s\S]*?<\/nav>/)[0].matchAll(/href="([^"]+)"/g)].map((m) => new URL(m[1], at).pathname).join();
+  }), ['/en/,/ja/,/th/', '/,/ja/,/th/', '/,/en/,/th/', '/,/en/,/ja/']);
+  check('預覽圖都在', LANGS.filter((k) => !fs.existsSync(path.join(ROOT, 'assets', all[k].image))), []);
+  const css = text('css/game.css');
+  check('滑過的樣式只給滑鼠用（手機點過後會殘留，看起來像不能按）', (css.match(/:hover/g) || []).length - (css.match(/@media \(hover: hover\) \{ [^{}]*:hover[^{}]*\{/g) || []).length, 1);     // 1 是說明文字
+  check('樣式表的字型與語言檔相同', LANGS.filter((k) => !css.includes(`--font: ${all[k].font};`)), []);
+  check('程式裡沒有寫死的中文', ['main', 'debrief', 'share', 'stage', 'collect', 'sim'].filter((f) => text(`js/${f}.js`).split('\n')
+    .some((l) => /[\u3400-\u9fff]/.test(l.replace(/(^|\s)\/\/.*$/, '').replace(/\/\*.*?\*\//g, '').replace(/new Error\('[^']*'\)|'測試'/g, '')))), []);
+});
+
 const PAGE = text('index.html');
 const [, V] = text('js/three.js').match(/const V = '([\d.]+)'/);
 const SOURCES = [...text('js/three.js').matchAll(/`(https:[^`]+)`/g)].map((m) => m[1].replace('${V}', V));
@@ -404,7 +507,8 @@ await group('網頁安全設定', () => {
 
   // 以下只比對程式文字，防止不小心刪掉；實際畫面仍要用瀏覽器確認
   const main = text('js/main.js');
-  check('紀錄以純文字顯示', ['levelName', 'grade', 'title'].filter((k) => !main.includes(`esc(r.${k})`) || main.includes(`\${r.${k}}`)), []);
+  check('紀錄以純文字顯示', ['${esc(T.recordTitle(v.level, r.grade, r.total))}', '${esc(T.recordLine(recordDay(r), v.title))}'].filter((x) => !main.includes(x)), []);
+  check('紀錄沒有其他顯示方式', (main.match(/\$\{[rv]\.\w+/g) || []), []);
   check('難度參數只接受有效值', main.includes("Object.hasOwn(LEVELS, query.get('level'))"), true);
 });
 

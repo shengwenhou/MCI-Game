@@ -8,10 +8,11 @@
  */
 
 const LEVELS = { easy: '簡單', medium: '中等', hard: '困難' };
+const LANGS = { zh: '中文', en: '英文', ja: '日文', th: '泰文' };
 const REASONS = ['格式不符', '數值不合理', '超過頻率', '已滿', '程式錯誤'];
 const COLUMNS = {
-  成績: ['時間', '難度', '總分', '等級', '重傷救治', '後送時機', '現場管理', '死亡人數', '過早送出的輕傷', '共乘車次', '車輛閒置秒數', '這台裝置第幾局', '這個難度第幾次', '課程代碼', '規則版本'],
-  開始: ['時間', '難度', '這台裝置第幾局', '這個難度第幾次', '課程代碼', '規則版本'],
+  成績: ['時間', '難度', '總分', '等級', '重傷救治', '後送時機', '現場管理', '死亡人數', '過早送出的輕傷', '共乘車次', '車輛閒置秒數', '這台裝置第幾局', '這個難度第幾次', '課程代碼', '規則版本', '語言'],
+  開始: ['時間', '難度', '這台裝置第幾局', '這個難度第幾次', '課程代碼', '規則版本', '語言'],
   拒收: ['日期'].concat(REASONS),
 };
 const REPORT = '分布';
@@ -37,6 +38,7 @@ function setup() {
       sh.getRange('A2:A').setNumberFormat(name === '拒收' ? 'yyyy/mm/dd' : 'yyyy/mm/dd hh:mm');
       sh.setColumnWidth(1, 140);
     }
+    if (name !== '拒收') addLanguage(sh, width);
     // 試算表最多 1,000 萬格，右側空白的欄位也算在內，所以刪掉；您若在右側寫過東西就不刪
     const extra = sh.getMaxColumns() - width;
     if (extra > 0 && sh.getLastColumn() <= width) sh.deleteColumns(width + 1, extra);
@@ -44,6 +46,18 @@ function setup() {
   buildReport(ss);
   const blank = ss.getSheets().find((sh) => /^(工作表1|Sheet1)$/.test(sh.getName()) && sh.getLastRow() === 0);
   if (blank) ss.deleteSheet(blank);                         // 只刪空白的預設工作表
+}
+
+// 2026-12-28 起多了「語言」欄。之前建立的工作表在這裡補上，舊資料都是中文版；右側若有您自己寫的欄位，會往右移，不會蓋掉
+function addLanguage(sh, col) {
+  if (sh.getMaxColumns() < col) sh.insertColumnsAfter(sh.getMaxColumns(), col - sh.getMaxColumns());
+  const names = ['語言', ''].concat(Object.keys(LANGS).map((k) => LANGS[k]));
+  const read = () => sh.getRange(1, col, Math.max(sh.getLastRow(), 1), 1).getValues().map(([v]) => v);
+  if (read().some((v) => !names.includes(v))) sh.insertColumnAfter(col - 1);
+  sh.getRange(1, col).setFontWeight('bold').setBackground('#e6eaee');
+  const old = read();
+  const full = old.map((v, i) => [i ? v || LANGS.zh : '語言']);
+  if (full.some(([v], i) => v !== old[i])) sh.getRange(1, col, full.length, 1).setValues(full);
 }
 
 // ---------------------------------------------------------------- 收件
@@ -127,12 +141,14 @@ function readRow(d) {
     return v;
   };
   if (!isRules(d.v)) refuse('數值不合理');
+  const lang = d.lang === undefined ? 'zh' : d.lang;                   // 只有中文版的時期沒有這一欄
+  if (typeof lang !== 'string' || !Object.prototype.hasOwnProperty.call(LANGS, lang)) refuse('格式不符');
   // 只留文字、數字、底線與連字號。前面加單引號，讓試算表當成文字，不會變成日期或公式
   const cls = (typeof d.cls === 'string' ? d.cls : '').replace(/[^\p{L}\p{N}_-]/gu, '').replace(/^[-_]+/, '').slice(0, 20);
   const n = int(d.n, 9999);
   const nl = int(d.nl, 9999);
   if (nl > n || (n && !nl)) refuse('數值不合理');                       // 單一難度的次數不會多於總局數
-  const tail = [n || '', nl || '', cls ? `'${cls}` : '', d.v];          // 0 代表裝置無法記錄次數
+  const tail = [n || '', nl || '', cls ? `'${cls}` : '', d.v, LANGS[lang]];          // 0 代表裝置無法記錄次數
   if (d.k === 'start') return { tab: '開始', cells: [LEVELS[d.level]].concat(tail) };
 
   const total = int(d.total, 100);
@@ -153,18 +169,18 @@ function isRules(v) {
 }
 
 // ---------------------------------------------------------------- 分布圖
-// 篩選條件：課程代碼 B3、只看第一次 B4、規則版本 B5。「<>#」代表全部都算（課程代碼不會有 #）
+// 篩選條件：課程代碼 B3、只看第一次 B4、規則版本 B5、語言 B6。「<>#」代表全部都算（課程代碼不會有 #）
 function where(tab, col) {
-  const c = tab === '成績' ? { nl: 'M', cls: 'N', v: 'O' } : { nl: 'D', cls: 'E', v: 'F' };
+  const c = tab === '成績' ? { nl: 'M', cls: 'N', v: 'O', lang: 'P' } : { nl: 'D', cls: 'E', v: 'F', lang: 'G' };
   const r = (x) => `'${tab}'!$${x}$2:$${x}`;
-  return `${r('B')},${col}$8,${r(c.cls)},IF($B$3="","<>#",$B$3),${r(c.nl)},IF($B$4,1,"<>#"),${r(c.v)},IF($B$5="","<>${TEST}",$B$5)`;
+  return `${r('B')},${col}$8,${r(c.cls)},IF($B$3="","<>#",$B$3),${r(c.nl)},IF($B$4,1,"<>#"),${r(c.v)},IF($B$5="","<>${TEST}",$B$5),${r(c.lang)},IF($B$6="","<>#",$B$6)`;
 }
 
 // 中位數沒有可以帶條件的函數，改用 FILTER；條件與上面相同
 function median(col) {
   const r = (x) => `'成績'!$${x}$2:$${x}`;
   const picked = [`${r('B')}=${col}$8`, `($B$3="")+(${r('N')}=$B$3)>0`, `(NOT($B$4))+(${r('M')}=1)>0`,
-    `($B$5="")*(${r('O')}<>"${TEST}")+(${r('O')}=$B$5)>0`].join(',');
+    `($B$5="")*(${r('O')}<>"${TEST}")+(${r('O')}=$B$5)>0`, `($B$6="")+(${r('P')}=$B$6)>0`].join(',');
   return `=IFERROR(MEDIAN(FILTER(${r('C')},${picked})),"－")`;
 }
 
@@ -212,22 +228,22 @@ const HEADLINE = '=IF(MAX(B38:C38)>=1,"注意：資料已滿，新成績不會�
 function buildReport(ss) {
   const old = ss.getSheetByName(REPORT);
   const sh = old || ss.insertSheet(REPORT, 0);
-  const kept = old ? old.getRange('B3:B5').getValues() : [[''], [false], ['']];      // 重跑 setup 時保留篩選條件
+  const kept = old ? old.getRange('B3:B6').getValues() : [[''], [false], [''], ['']];      // 重跑 setup 時保留篩選條件
   sh.getCharts().forEach((c) => sh.removeChart(c));
   sh.clear();
   const { rows, bins, usage, refused } = reportCells();
   const names = Object.keys(LEVELS).map((k) => LEVELS[k]);
 
   sh.getRange('A1').setValue('大量傷患後送訓練：成績分布').setFontSize(14).setFontWeight('bold');
-  sh.getRange('A2').setValue('修改黃底的三格即可篩選，數字與圖表會自動更新。').setFontColor('#5a6570');
-  sh.getRange('A3:A5').setValues([['課程代碼'], ['只看每個難度的第一次'], ['規則版本']]);
-  sh.getRange('C3:C5').setValues([['留白代表全部'], ['排除反覆練習的影響'], ['留白代表全部（不含本機測試）']]).setFontColor('#5a6570');
+  sh.getRange('A2').setValue('修改黃底的四格即可篩選，數字與圖表會自動更新。').setFontColor('#5a6570');
+  sh.getRange('A3:A6').setValues([['課程代碼'], ['只看每個難度的第一次'], ['規則版本'], ['語言']]);
+  sh.getRange('C3:C6').setValues([['留白代表全部'], ['排除反覆練習的影響'], ['留白代表全部（不含本機測試）'], ['留白代表全部，或填中文、英文、日文、泰文']]).setFontColor('#5a6570');
   sh.getRange('B3').setNumberFormat('@');
-  sh.getRange('B5').setNumberFormat('@');
+  sh.getRange('B5:B6').setNumberFormat('@');
   sh.getRange('B4').insertCheckboxes();
-  sh.getRange('B3:B5').setValues([[kept[0][0]], [kept[1][0] === true], [kept[2][0]]])
+  sh.getRange('B3:B6').setValues([[kept[0][0]], [kept[1][0] === true], [kept[2][0]], [kept[3][0]]])
     .setBackground('#fff4cc').setHorizontalAlignment('center');
-  sh.getRange('A6').setFormula(HEADLINE).setFontWeight('bold');
+  sh.getRange('A7').setFormula(HEADLINE).setFontWeight('bold');
 
   const table = (top, title, heads, list) => {
     const cols = ['B', 'C', 'D'].slice(0, heads.length);

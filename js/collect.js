@@ -1,7 +1,8 @@
-// 匿名成績統計：把每局的難度、分數與決策數字送到後送官教學用的 Google 試算表。
+// 匿名成績統計：把每局的難度、分數、決策數字與使用的語言送到後送官教學用的 Google 試算表。
 // 不送姓名、帳號、裝置識別碼；玩家可在說明頁或成績紀錄頁關閉。收件程式見 tools/collector.gs。
 import { LEVELS, RULES } from './levels.js';
 import { loadRecords } from './debrief.js';
+import { lang, t } from './i18n.js';
 
 // 收件網址（Apps Script 部署後取得）；留白就完全不啟用
 const COLLECT_URL = 'https://script.google.com/macros/s/AKfycbzF9sslAp-GcsS10ZL-aJ62wqf3a0jf-LLYL0gkAPVdvtlQaCGasSluYI9CLhEk9iek/exec';
@@ -27,7 +28,7 @@ function send(data) {
   // 不帶 Google 登入資訊；送不出去也不影響遊戲
   fetch(url, {
     method: 'POST', mode: 'no-cors', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true,
-    body: JSON.stringify({ ...data, cls, v: LOCAL ? '測試' : RULES }),
+    body: JSON.stringify({ ...data, cls, lang, v: LOCAL ? '測試' : RULES }),
   }).catch(() => {});
 }
 
@@ -61,11 +62,9 @@ export function bindNotice() {
   const draw = () => {
     for (const el of notes) {
       const on = joined();
-      const what = el.dataset.share === 'full'
-        ? `每局會匿名送出難度、分數、決策統計與這台裝置玩過的次數${cls ? `，以及課程代碼 ${cls}` : ''}，供教學檢討；不含姓名、帳號與裝置識別碼。`
-        : `成績會匿名統計${cls ? `（課程代碼 ${cls}）` : ''}，不含姓名與帳號。`;
-      el.querySelector('span').textContent = on ? what : '這台裝置的成績不會送出。';
-      el.querySelector('button').textContent = on ? '不參加' : '改為參加';
+      const what = t.notice[el.dataset.share](cls);
+      el.querySelector('span').textContent = on ? what : t.notice.off;
+      el.querySelector('button').textContent = on ? t.notice.leave : t.notice.join;
       el.hidden = !active;
     }
   };
