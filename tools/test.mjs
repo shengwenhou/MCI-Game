@@ -181,12 +181,13 @@ await group('收件端：頻率、容量與故障', () => {
 
 await group('收件端：重跑 setup 不動到資料', () => {
   // 記錄 setup 對試算表做的每個動作；tabs 為 [名稱, 已使用欄數, 最大欄數, 「語言」欄目前的內容（含標題）]
+  let picked = '日文';                 // 「分布」B6 目前的內容
   const run = (...tabs) => {
     const log = [];
     const states = {};
     const chain = (name) => new Proxy(() => {}, {
       get: (_, k) => (...a) => {
-        if (k === 'getValues') return [['EMT115A'], [true], ['v2026.12.23'], ['日文']];
+        if (k === 'getValues') return [['EMT115A'], [true], ['v2026.12.23'], [picked]];
         log.push([name, k, a]);
         return chain(name);
       },
@@ -217,18 +218,25 @@ await group('收件端：重跑 setup 不動到資料', () => {
       insertSheet: (n) => { log.push([n, 'insertSheet', []]); list.push(sheet([n, 0, 26])); return list.at(-1); },
       deleteSheet: (s) => log.push([s.getName(), 'deleteSheet', []]),
     };
-    const ctx = { SpreadsheetApp: { getActiveSpreadsheet: () => book } };
+    const ctx = { SpreadsheetApp: { getActiveSpreadsheet: () => book, newDataValidation: () => chain('選單') } };
     vm.createContext(ctx);
     vm.runInContext(SCRIPT, ctx);
     ctx.setup();
     // 只列出會增刪內容的動作；「分布」本來就會重建，不必列
     const acts = log.filter(([n, k]) => !n.startsWith('分布') && /^(insert\w+|delete\w+|clear\w*|fill)$/.test(k)).map(([n, k, a]) => `${n} ${k} ${a.join()}`.trim());
-    return { acts, kept: log.filter(([n, k]) => n === '分布!B3:B6' && k === 'setValues').map((x) => x[2][0]), states };
+    return { acts, kept: log.filter(([n, k]) => n === '分布!B3:B6' && k === 'setValues').map((x) => x[2][0]), states, log };
   };
   const zh = ['語言', '中文', '中文', '中文'];
   let r = run(['分布', 4, 26], ['成績', 15, 26], ['開始', 6, 26]);
   check('最早的試算表：補上「語言」與「拒收」，只刪右側空白欄', r.acts, ['成績 fill 16', '成績 deleteColumns 17,10', '開始 fill 7', '開始 deleteColumns 8,19', '拒收 insertSheet', '拒收 deleteColumns 7,20']);
   check('保留原本的篩選條件', r.kept, [[['EMT115A'], [true], ['v2026.12.23'], ['日文']]]);
+  check('語言選單', r.log.find(([n, k]) => n === '選單' && k === 'requireValueInList')[2], [['全部', '中文', '英文', '日文', '泰文'], true]);
+  const cells = r.log.filter(([n, k]) => n.startsWith('分布!') && k === 'setFormula').map(([n, , [f]]) => [n.slice(3), f]);
+  check('公式沒有缺漏', cells.filter(([, f]) => /undefined|null|NaN/.test(f)), []);
+  const compare = cells.filter(([n]) => Number(n.split(',')[0]) >= 52);
+  check('四種語言對照：12 列 4 欄，不受 B6 影響', [compare.length, compare.some(([, f]) => f.includes('$B$6'))], [48, false]);
+  for (const v of ['', 'English']) { picked = v; check(`語言是「${v}」時改為全部`, run(['分布', 4, 26]).kept[0][3], ['全部']); }
+  picked = '日文';
   r = run(['分布', 4, 26], ['成績', 15, 15], ['開始', 6, 6], ['拒收', 6, 6]);
   check('目前線上的試算表：加一欄，舊資料補成中文', [r.acts, r.states['成績'].cells, r.states['開始'].cells], [['成績 insertColumnsAfter 15,1', '成績 fill 16', '開始 insertColumnsAfter 6,1', '開始 fill 7'], zh, zh]);
   check('重跑一次：沒有增刪', run(['分布', 4, 26], ['成績', 16, 16, zh], ['開始', 7, 7, zh], ['拒收', 6, 6]).acts, []);

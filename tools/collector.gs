@@ -16,6 +16,7 @@ const COLUMNS = {
   拒收: ['日期'].concat(REASONS),
 };
 const REPORT = '分布';
+const ALL = '全部';                                         // 「分布」B6 選單的第一項，與留白相同
 const TEST = '測試';            // 本機試玩送來的資料，預設不列入統計
 
 // 收件網址是公開的，以下限制用來避免被灌爆；「成績」與「開始」分開計算。
@@ -170,28 +171,29 @@ function isRules(v) {
 
 // ---------------------------------------------------------------- 分布圖
 // 篩選條件：課程代碼 B3、只看第一次 B4、規則版本 B5、語言 B6。「<>#」代表全部都算（課程代碼不會有 #）
-function where(tab, col) {
+// level 是難度所在的儲存格；lang 是語言所在的儲存格，不填就依照 B6
+function where(tab, level, lang) {
   const c = tab === '成績' ? { nl: 'M', cls: 'N', v: 'O', lang: 'P' } : { nl: 'D', cls: 'E', v: 'F', lang: 'G' };
   const r = (x) => `'${tab}'!$${x}$2:$${x}`;
-  return `${r('B')},${col}$8,${r(c.cls)},IF($B$3="","<>#",$B$3),${r(c.nl)},IF($B$4,1,"<>#"),${r(c.v)},IF($B$5="","<>${TEST}",$B$5),${r(c.lang)},IF($B$6="","<>#",$B$6)`;
+  return `${r('B')},${level},${r(c.cls)},IF($B$3="","<>#",$B$3),${r(c.nl)},IF($B$4,1,"<>#"),${r(c.v)},IF($B$5="","<>${TEST}",$B$5),${r(c.lang)},${lang || `IF(OR($B$6="",$B$6="${ALL}"),"<>#",$B$6)`}`;
 }
 
 // 中位數沒有可以帶條件的函數，改用 FILTER；條件與上面相同
 function median(col) {
   const r = (x) => `'成績'!$${x}$2:$${x}`;
   const picked = [`${r('B')}=${col}$8`, `($B$3="")+(${r('N')}=$B$3)>0`, `(NOT($B$4))+(${r('M')}=1)>0`,
-    `($B$5="")*(${r('O')}<>"${TEST}")+(${r('O')}=$B$5)>0`, `($B$6="")+(${r('P')}=$B$6)>0`].join(',');
+    `($B$5="")*(${r('O')}<>"${TEST}")+(${r('O')}=$B$5)>0`, `($B$6="")+($B$6="${ALL}")+(${r('P')}=$B$6)>0`].join(',');
   return `=IFERROR(MEDIAN(FILTER(${r('C')},${picked})),"－")`;
 }
 
 const BINS = [[0, 39]].concat([40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90].map((a) => [a, a + 4]), [[95, 100]]);
 
 function reportCells() {
-  const count = (c, more) => `COUNTIFS(${where('成績', c)}${more || ''})`;
-  const mean = (x, c) => `=IFERROR(AVERAGEIFS('成績'!$${x}$2:$${x},${where('成績', c)}),"－")`;
+  const count = (c, more) => `COUNTIFS(${where('成績', `${c}$8`)}${more || ''})`;
+  const mean = (x, c) => `=IFERROR(AVERAGEIFS('成績'!$${x}$2:$${x},${where('成績', `${c}$8`)}),"－")`;
   const rows = [
     ['完成局數', (c) => `=${count(c)}`],
-    ['開始局數', (c) => `=COUNTIFS(${where('開始', c)})`],
+    ['開始局數', (c) => `=COUNTIFS(${where('開始', `${c}$8`)})`],
     ['完成比例', (c) => `=IFERROR(${c}9/${c}10,"－")`, '0%'],
     ['平均分數', (c) => mean('C', c), '0.0'],
     ['中位數', (c) => median(c), '0.0'],
@@ -217,7 +219,17 @@ function reportCells() {
     const r = `'拒收'!$${'BCDEF'[i]}$2:$${'BCDEF'[i]}`;
     return [name, (c) => (c === 'B' ? `=SUMIF('拒收'!$A$2:$A,">="&(TODAY()-6),${r})` : `=SUM(${r})`), '#,##0'];
   });
-  return { rows, bins, usage, refused };
+
+  // 四種語言對照：難度取自第 8 列、語言取自第 51 列的標題，不受 B6 影響
+  const per = (name, f, format) => Object.keys(LEVELS).map((k, i) => [`${name}：${LEVELS[k]}`, (c) => f(c, `$${'BCD'[i]}$8`, `${c}${52 + i}`), format]);
+  const both = (tab, c, level) => where(tab, level, `${c}$51`);
+  const langs = [].concat(
+    per('完成局數', (c, level) => `=COUNTIFS(${both('成績', c, level)})`, '#,##0'),
+    per('完成比例', (c, level, done) => `=IFERROR(${done}/COUNTIFS(${both('開始', c, level)}),"－")`, '0%'),
+    per('平均分數', (c, level) => `=IFERROR(AVERAGEIFS('成績'!$C$2:$C,${both('成績', c, level)}),"－")`, '0.0'),
+    per('得 A 比例', (c, level, done) => `=IFERROR(COUNTIFS(${both('成績', c, level)},'成績'!$D$2:$D,"A")/${done},"－")`, '0%'),
+  );
+  return { rows, bins, usage, refused, langs };
 }
 
 const HEADLINE = '=IF(MAX(B38:C38)>=1,"注意：資料已滿，新成績不會寫入。處理方式見設定步驟文件。",'
@@ -231,22 +243,25 @@ function buildReport(ss) {
   const kept = old ? old.getRange('B3:B6').getValues() : [[''], [false], [''], ['']];      // 重跑 setup 時保留篩選條件
   sh.getCharts().forEach((c) => sh.removeChart(c));
   sh.clear();
-  const { rows, bins, usage, refused } = reportCells();
+  const { rows, bins, usage, refused, langs } = reportCells();
   const names = Object.keys(LEVELS).map((k) => LEVELS[k]);
+  const langNames = Object.keys(LANGS).map((k) => LANGS[k]);
+  const picks = [ALL].concat(langNames);
 
   sh.getRange('A1').setValue('大量傷患後送訓練：成績分布').setFontSize(14).setFontWeight('bold');
-  sh.getRange('A2').setValue('修改黃底的四格即可篩選，數字與圖表會自動更新。').setFontColor('#5a6570');
+  sh.getRange('A2').setValue('修改黃底的四格即可篩選，數字與圖表會自動更新。四種語言對照在第 49 列。').setFontColor('#5a6570');
   sh.getRange('A3:A6').setValues([['課程代碼'], ['只看每個難度的第一次'], ['規則版本'], ['語言']]);
-  sh.getRange('C3:C6').setValues([['留白代表全部'], ['排除反覆練習的影響'], ['留白代表全部（不含本機測試）'], ['留白代表全部，或填中文、英文、日文、泰文']]).setFontColor('#5a6570');
+  sh.getRange('C3:C6').setValues([['留白代表全部'], ['排除反覆練習的影響'], ['留白代表全部（不含本機測試）'], ['點這一格，從選單選擇']]).setFontColor('#5a6570');
   sh.getRange('B3').setNumberFormat('@');
   sh.getRange('B5:B6').setNumberFormat('@');
   sh.getRange('B4').insertCheckboxes();
-  sh.getRange('B3:B6').setValues([[kept[0][0]], [kept[1][0] === true], [kept[2][0]], [kept[3][0]]])
+  sh.getRange('B6').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(picks, true).setAllowInvalid(false).build());
+  sh.getRange('B3:B6').setValues([[kept[0][0]], [kept[1][0] === true], [kept[2][0]], [picks.includes(kept[3][0]) ? kept[3][0] : ALL]])
     .setBackground('#fff4cc').setHorizontalAlignment('center');
   sh.getRange('A7').setFormula(HEADLINE).setFontWeight('bold');
 
   const table = (top, title, heads, list) => {
-    const cols = ['B', 'C', 'D'].slice(0, heads.length);
+    const cols = ['B', 'C', 'D', 'E'].slice(0, heads.length);
     sh.getRange(top, 1, 1, 1 + heads.length).setValues([[title].concat(heads)]).setFontWeight('bold').setBackground('#e6eaee');
     list.forEach(([label, f, format], i) => {
       sh.getRange(top + 1 + i, 1).setNumberFormat('@').setValue(label);
@@ -257,9 +272,13 @@ function buildReport(ss) {
   table(20, '總分', names, bins);
   table(35, '收件狀態', ['成績', '開始'], usage);          // 移動這兩張表時，HEADLINE 與 usage 裡的列號要一起改
   table(42, '拒收筆數', ['最近 7 天', '累計'], refused);
+  sh.getRange('A49').setValue('四種語言對照').setFontWeight('bold');
+  sh.getRange('A50').setValue('也會依課程代碼、第一次與規則版本篩選，但不受「語言」那一格影響。').setFontColor('#5a6570');
+  table(51, '項目', langNames, langs);                      // 移動這張表時，langs 裡的 51、52 要一起改
   sh.getRange('B8:D47').setHorizontalAlignment('right');
+  sh.getRange('B51:E63').setHorizontalAlignment('right');
   sh.setColumnWidth(1, 170);
-  sh.setColumnWidths(2, 3, 90);
+  sh.setColumnWidths(2, 4, 90);
 
   // 三個難度各一張圖、共用同一個顏色；等級分界為 55（C）、70（B）、85（A）
   names.forEach((name, i) => {
